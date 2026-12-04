@@ -7,8 +7,7 @@
 -- rule_type: custom
 -- created_by: openmetadata
 -- test_definition: cgFlagYN
--- disabled_by: openmetadata (its test definition cgFlagYN is switched off in the Test Library)
-{{ config(enabled=false, severity='warn', tags=['business_rule']) }}
+{{ config(severity='warn', tags=['business_rule']) }}
 -- Returns the BAD rows. 0 rows = PASS.
 select t.*
 from {{ source('bronze', 'brz_products') }} t
