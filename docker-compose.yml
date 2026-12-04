@@ -1,11 +1,14 @@
 # Airflow 3.3.2 for the consumer goods pipeline, on Docker Desktop.
 # Start:  docker compose up -d        Stop:  docker compose down
+# Also holds the upload app (web page + API): http://localhost:8096
 # Needs the OpenMetadata compose running first (it makes the network openmetadata_app_net).
 # Guide: DOCKER_SETUP.md
 name: cg_airflow
 
 x-airflow-common: &airflow-common
-  build: .
+  build:
+    context: .
+    target: airflow           # the Airflow part of the Dockerfile (the upload app is a second target)
   image: cg-airflow:3.3.2
   env_file:
     - path: ./.env            # Oracle / SMTP / Power BI keys of the project
@@ -151,6 +154,41 @@ services:
       <<: *airflow-depends-on
       airflow-init:
         condition: service_completed_successfully
+
+  # The upload app: web page + API on one port. Same image base, same project folder, same settings.
+  # It does not need Postgres or the Docker socket.
+  upload-app:
+    build:
+      context: .
+      target: upload-app
+    image: cg-upload-app:1.0
+    container_name: cg_upload_app
+    env_file:
+      - path: ./.env            # Oracle / SMTP keys (users and the upload log live in Oracle)
+        required: true
+        format: raw
+    environment:
+      <<: *airflow-env
+      UPLOAD_APP_PORT: "8096"
+      UPLOAD_UI_DIR: /opt/upload-ui                   # the web page built into the image
+      UPLOAD_INPUT_DIR: /opt/project/input_data       # the folder the pipeline reads
+      # UPLOAD_JWT_SECRET: made once by docker/upload-app.sh into /opt/airflow/shared/upload_app_secret.env
+    volumes:
+      - .:/opt/project                                # backend code, input_data, dbt project (read-write)
+      - cg-airflow-shared:/opt/airflow/shared         # the app's login secret + Airflow admin password file
+    user: "50000:0"
+    networks:
+      - default
+      - openmetadata_app_net
+    ports:
+      - "8096:8096"      # Upload app: http://localhost:8096
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "-s", "-o", "/dev/null", "http://localhost:8096/login/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
 
 volumes:
   cg-airflow-postgres:

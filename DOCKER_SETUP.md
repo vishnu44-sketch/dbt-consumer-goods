@@ -12,6 +12,7 @@ What runs (compose project `cg_airflow`):
 | cg_airflow_scheduler | starts the tasks |
 | cg_airflow_dag_processor | reads the DAG file |
 | cg_airflow_triggerer | waits for deferred tasks |
+| cg_upload_app | the upload app: web page + API (port 8096), see section 8 |
 
 The Airflow containers also join the network `openmetadata_app_net`, so they can reach OpenMetadata.
 
@@ -20,9 +21,7 @@ The Airflow containers also join the network `openmetadata_app_net`, so they can
 1. Start Docker Desktop.
 2. Start OpenMetadata first (its own compose in `D:\vishnu\openmetadata`). It makes the network `openmetadata_app_net`.
 3. Check that the project's `.env` file is filled in (Oracle, SMTP, Power BI keys).
-4. The OpenMetadata folder must sit NEXT TO this folder (`..\openmetadata`). Its `.env` file
-   (with `OM_JWT_TOKEN`) is shared read-only with the Airflow containers as `/opt/openmetadata.env`,
-   so the pipeline can talk to OpenMetadata.
+4. The pipeline needs OpenMetadata's token: see section 7 (`get_token.py`).
 
 ## 2. Start
 
@@ -101,6 +100,42 @@ It shows `{"admin": "..."}`. Log in with user `admin` and that password.
 9. Click **Consumer Goods Pipeline** -> **Trigger**. All boxes should turn green.
 
 If the office PC cannot reach Oracle, the box "Check the Oracle connection" turns red: ask IT to open port 1521 to the AWS server.
+
+## 8. Upload app
+
+The upload app (check an Excel file, then send it to the pipeline) runs in the container
+`cg_upload_app`. Open **http://localhost:8096** and log in.
+
+* It starts together with the rest (`docker compose up -d`). Only the app: `docker compose up -d upload-app`.
+* The web page is built inside Docker. You do not need Node.js on the PC.
+* Users and the upload log are in Oracle (tables `APP_USERS` and `UPLOAD_LOG`), same login as the pipeline (`.env`).
+* A sent file is saved as `input_data\<source>.xlsx` (the old file moves to `input_datarchive\`).
+  The pipeline reads it on its next run. The app does not start the pipeline: trigger it in Airflow (http://localhost:8095).
+* The app's login secret is made at the first start and kept inside Docker
+  (`/opt/airflow/shared/upload_app_secret.env`). It is never in Git.
+
+### Create a user
+
+The same command works in PowerShell and in Git Bash. It asks for the password two times (you do not see what you type):
+
+```powershell
+docker exec -it cg_upload_app create-user --username vishnu --full-name "Vishnu" --role admin
+```
+
+Roles: `admin` (everything + manage users), `uploader` (check + send files), `viewer` (read only).
+List the users:
+
+```powershell
+docker exec cg_upload_app create-user --list
+```
+
+If Git Bash says `the input device is not a TTY`, put `winpty` in front: `winpty docker exec -it cg_upload_app create-user ...`
+
+### After changing things
+
+* Changed the backend (`upload_appackend`, Python): `docker compose restart upload-app`
+* Changed the web page (`upload_approntend`) or the `Dockerfile`: `docker compose up -d --build upload-app`
+* Logs: `docker compose logs -f upload-app`
 
 ## Notes
 

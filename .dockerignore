@@ -1,5 +1,17 @@
-# The image needs only the docker/ helper files. Everything else (and above all .env)
-# stays out of the build: the project folder is mounted at run time instead.
+# The image needs only the docker/ helper files and the code of the upload app web page
+# (it is built inside Docker). Everything else (and above all .env) stays out of the build:
+# the project folder is mounted at run time instead.
 *
 !docker/
 !docker/**
+!upload_app/
+upload_app/*
+!upload_app/frontend/
+!upload_app/frontend/**
+upload_app/frontend/node_modules
+upload_app/frontend/.next
+upload_app/frontend/out
+upload_app/frontend/.env.local
+upload_app/frontend/.env*.local
+upload_app/frontend/tsconfig.tsbuildinfo
+upload_app/frontend/next-env.d.ts

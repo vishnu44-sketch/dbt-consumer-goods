@@ -28,3 +28,8 @@ upload_app/backend/staging/*
 # OpenMetadata in Docker: its database files and its token
 openmetadata_docker/docker-volume/
 openmetadata_docker/.env
+
+# State files written by the pipeline on each PC
+openmetadata/files_lineage_state.json
+openmetadata/powerbi_pbit_state.json
+openmetadata/rules_seen_in_openmetadata.json
