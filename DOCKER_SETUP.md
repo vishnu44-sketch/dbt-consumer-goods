@@ -74,26 +74,26 @@ It shows `{"admin": "..."}`. Log in with user `admin` and that password.
 ## 7. Set up on the office PC (from GitHub)
 
 1. Install **Docker Desktop** (WSL 2 mode) and **Git**, then start Docker Desktop.
-2. Make one parent folder, for example `D:ishnu`.
+2. Make one parent folder, for example `D:\vishnu`.
 3. Copy the folder `openmetadata` from the old PC into it (USB or network share).
    It holds the OpenMetadata compose file and all the tool data (rules, test cases, lineage).
 4. Get the code from GitHub, next to it:
    ```powershell
-   cd D:ishnu
+   cd D:\vishnu
    git clone https://github.com/vishnu44-sketch/dbt-consumer-goods.git dbt-consumer-goods-docker
    ```
-   Now you have `D:ishnu\openmetadata` and `D:ishnu\dbt-consumer-goods-docker` side by side.
+   Now you have `D:\vishnu\openmetadata` and `D:\vishnu\dbt-consumer-goods-docker` side by side.
 5. In `dbt-consumer-goods-docker`: copy `.env.example` to `.env` and fill in the values
    (Oracle, SMTP, Power BI). `.env` is never on GitHub.
 6. Start OpenMetadata first and wait until it is healthy (about 3-5 minutes):
    ```powershell
-   cd D:ishnu\openmetadata
+   cd D:\vishnu\openmetadata
    docker compose up -d
    ```
    Open http://localhost:8585 to check.
 7. Start Airflow (the first time builds the image, about 10 minutes):
    ```powershell
-   cd D:ishnu\dbt-consumer-goods-docker
+   cd D:\vishnu\dbt-consumer-goods-docker
    docker compose up -d --build
    docker compose ps
    ```
