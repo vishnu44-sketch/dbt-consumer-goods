@@ -1,0 +1,119 @@
+{
+  "fingerprint": "3ee7a31cbd873dd29ee4e1d6d315fac89710c9bd280d823c56bea4a2f1b2ee36",
+  "sent_at": "2026-12-02T12:18:52",
+  "input_dir": "D:\\vishnu\\dbt-consumer-goods\\input_data",
+  "files": {
+    "distributors.xlsx": [
+      "distributor_id",
+      "distributor_name",
+      "region",
+      "city",
+      "email",
+      "is_active"
+    ],
+    "inventory.xlsx": [
+      "warehouse_id",
+      "sku_id",
+      "batch_id",
+      "snapshot_date",
+      "qty_on_hand"
+    ],
+    "production_batches.xlsx": [
+      "batch_id",
+      "plant_id",
+      "sku_id",
+      "mfg_date",
+      "expiry_date",
+      "qty_produced",
+      "qty_rejected"
+    ],
+    "products.xlsx": [
+      "sku_id",
+      "product_name",
+      "category",
+      "pack_size",
+      "mrp",
+      "shelf_life_days",
+      "is_active",
+      "name"
+    ],
+    "sales_orders.xlsx": [
+      "order_id",
+      "line_no",
+      "distributor_id",
+      "sku_id",
+      "order_date",
+      "ship_date",
+      "qty",
+      "unit_price",
+      "discount_pct"
+    ]
+  },
+  "header_cache": {
+    "/opt/project/input_data/distributors.xlsx": {
+      "size": 8608,
+      "mtime_ns": 1795778209609083700,
+      "columns": [
+        "distributor_id",
+        "distributor_name",
+        "region",
+        "city",
+        "email",
+        "is_active"
+      ]
+    },
+    "/opt/project/input_data/inventory.xlsx": {
+      "size": 89197,
+      "mtime_ns": 1795778210478061500,
+      "columns": [
+        "warehouse_id",
+        "sku_id",
+        "batch_id",
+        "snapshot_date",
+        "qty_on_hand"
+      ]
+    },
+    "/opt/project/input_data/production_batches.xlsx": {
+      "size": 63172,
+      "mtime_ns": 1795778210033168000,
+      "columns": [
+        "batch_id",
+        "plant_id",
+        "sku_id",
+        "mfg_date",
+        "expiry_date",
+        "qty_produced",
+        "qty_rejected"
+      ]
+    },
+    "/opt/project/input_data/products.xlsx": {
+      "size": 29374,
+      "mtime_ns": 1796037388935289500,
+      "columns": [
+        "sku_id",
+        "product_name",
+        "category",
+        "pack_size",
+        "mrp",
+        "shelf_life_days",
+        "is_active",
+        "name"
+      ]
+    },
+    "/opt/project/input_data/sales_orders.xlsx": {
+      "size": 232667,
+      "mtime_ns": 1795778211906646800,
+      "columns": [
+        "order_id",
+        "line_no",
+        "distributor_id",
+        "sku_id",
+        "order_date",
+        "ship_date",
+        "qty",
+        "unit_price",
+        "discount_pct"
+      ]
+    }
+  }
+}

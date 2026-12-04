@@ -1,0 +1,46 @@
+version: 2
+models:
+- name: int_products_checked
+  description: >-
+    Ephemeral helper (not a table). EVERY bronze product row with cleaned values, the original raw
+    values (raw_* columns) and the rules it breaks (rule_id, reject_reason; NULL when the row is good).
+    Feeds slv_products (good rows) and slv_products_rejected (the rest).
+  columns:
+  - name: rule_id
+    description: Failed rule ids joined with '; ' (R000 missing sku_id, R007 extra copy of a duplicate SKU); NULL = good row.
+  - name: reject_reason
+    description: Plain-English reason for every failed rule, joined with '; '; NULL = good row.
+
+- name: int_distributors_checked
+  description: >-
+    Ephemeral helper (not a table). EVERY bronze distributor row with cleaned values, the original raw
+    values (raw_* columns) and the rules it breaks (rule_id, reject_reason; NULL when the row is good).
+    Feeds slv_distributors (good rows) and slv_distributors_rejected (the rest).
+  columns:
+  - name: rule_id
+    description: Failed rule ids joined with '; ' (R000 missing distributor_id, R007 extra copy of a duplicate distributor); NULL = good row.
+  - name: reject_reason
+    description: Plain-English reason for every failed rule, joined with '; '; NULL = good row.
+
+- name: int_production_batches_checked
+  description: >-
+    Ephemeral helper (not a table). EVERY bronze production batch row with cleaned values, the original raw
+    values (raw_* columns) and the rules it breaks (rule_id, reject_reason; NULL when the row is good).
+    Feeds slv_production_batches (good rows) and slv_production_batches_rejected (the rest).
+  columns:
+  - name: rule_id
+    description: Failed rule ids joined with '; ' (R000, R002, R005, R006, R007); NULL = good row.
+  - name: reject_reason
+    description: Plain-English reason for every failed rule, joined with '; '; NULL = good row.
+
+- name: int_inventory_checked
+  description: >-
+    Ephemeral helper (not a table). EVERY bronze inventory row with cleaned values, the original raw
+    values (src_* columns) and the rules it breaks (rule_id, reject_reason; NULL when the row is good).
+    Feeds slv_inventory (good rows) and slv_inventory_rejected (the rest).
+
+- name: int_sales_orders_checked
+  description: >-
+    Ephemeral helper (not a table). EVERY bronze sales order row with cleaned values, the original raw
+    values (src_* columns) and the rules it breaks (rule_id, reject_reason; NULL when the row is good).
+    Feeds slv_sales_orders (good rows) and slv_sales_orders_rejected (the rest).

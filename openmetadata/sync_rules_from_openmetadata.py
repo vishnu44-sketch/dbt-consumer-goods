@@ -1,0 +1,968 @@
+"""Turn test cases added in the OpenMetadata UI into dbt business rules.
+
+A rule added in OpenMetadata (table -> Data Observability -> Add Test Case) becomes one file in
+dbt_project\\tests\\business_rules\\ (same format as the Rules page of the upload app writes).
+Then the original test case is deleted in OpenMetadata: after the next push the dbt rule shows
+up there instead, with dbt's results.
+
+    python sync_rules_from_openmetadata.py
+
+Supported test types of service oracle_consumer_goods:
+    Column Values To Be Not Null     -> not_null
+    Column Values To Be Unique       -> unique
+    Column Values To Be Between      -> between           (Min / Max)
+    Column Values To Be In Set       -> accepted_values   (Allowed Values)
+    Custom SQL Query                 -> custom            (one SELECT that returns the BAD rows;
+                                                           Strategy ROWS, Threshold 0)
+and the project's own test definitions of the Test Library (names cg..., see CG_RULES below:
+not blank, positive, e-mail, pattern, Y/N flag, row count, exists in table, price <= MRP, ...).
+Everything else stays in OpenMetadata untouched and is reported in one line.
+Table / column parameters must be plain names of this dbt project's tables, numbers must be
+numbers; anything else is refused with one line (no rule file). On SILVER / GOLD tables with an
+is_deleted column only the current rows (is_deleted = 'N') are checked.
+
+SWITCHING a rule OFF (the rule file stays, dbt does not run it: {{ config(enabled=false ...) }}):
+    * its test definition is switched off in the Test Library (enabled = false), or
+    * the description of its test case starts with the word DISABLE.
+Switched on / word removed again: the rule runs again at the next run. The sync only switches on
+what it switched off itself (header line "-- disabled_by: openmetadata"); a rule switched off on
+the Rules page of the upload app stays off. A NEW test case whose description starts with DISABLE
+is left in OpenMetadata and becomes a rule when the word is removed.
+
+DELETING a rule in OpenMetadata removes its rule file too (only rule files that came from
+OpenMetadata, header "-- created_by: openmetadata"; rules from the upload app are never touched):
+    * OpenMetadata's own Delete button refuses a test case that has results ("testCase is not empty").
+      So: edit the test case and put the word DELETE at the start of its description. At the next run
+      the rule file is removed and the test case is deleted in OpenMetadata.
+    * A test case that was deleted there anyway (soft-deleted, or gone after it had been there) counts too.
+    * A rule whose results were never sent to OpenMetadata is kept: the file
+      rules_seen_in_openmetadata.json (next to this script) remembers which rules were seen there.
+      "python sync_rules_from_openmetadata.py --seen" only updates that file (done after every push).
+
+run_dbt.py calls this before "test" and "build". It never fails: on any problem it prints one
+line and exits with code 0. The ingestion-bot token is read by om_tools.py and never printed.
+"""
+
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import om_tools as om
+
+STATE_FILE = Path(__file__).resolve().parent / "synced_rules.json"   # only there while a delete failed
+# Which rules (rule files from OpenMetadata) had their dbt test case in OpenMetadata at least once.
+SEEN_FILE = Path(__file__).resolve().parent / "rules_seen_in_openmetadata.json"
+RULES_DIR = om.ROOT / "dbt_project" / "tests" / "business_rules"
+RESULT_FILES = [om.TARGET / "run_results.json",
+                om.ROOT / "logs" / "bronze_gate" / "check_run_results.json",
+                om.ROOT / "logs" / "bronze_gate" / "push_run_results.json"]
+DELETE_WORD = "DELETE"                  # first word of a test case description = "remove this rule"
+DISABLE_WORD = re.compile(r"^DISABLED?\b", re.I)      # first word = "switch this rule off"
+PING_SECONDS = 1
+CREATED_BY = "openmetadata"
+
+# OpenMetadata test definition -> rule type of upload_app\backend\rules.py
+COLUMN_TYPES = {
+    "columnValuesToBeNotNull": "not_null",
+    "columnValuesToBeUnique": "unique",
+    "columnValuesToBeBetween": "between",
+    "columnValuesToBeInSet": "accepted_values",
+}
+CUSTOM_SQL = "tableCustomSQLQuery"
+# Older rule files have no "-- test_definition:" line: their definition follows from the rule type.
+DEFINITION_OF_TYPE = {**{v: k for k, v in COLUMN_TYPES.items()}, "custom": CUSTOM_SQL}
+
+# --- custom SQL: one read-only SELECT ------------------------------------------------------
+SQL_TOKEN = re.compile(r"""
+      (?P<space>\s+)
+    | (?P<string>'(?:[^']|'')*')
+    | (?P<number>\d+(?:\.\d+)?)
+    | (?P<word>[A-Za-z_][A-Za-z0-9_$\#]*)
+    | (?P<op><=|>=|<>|!=|\|\||[=<>+\-*/(),.])
+""", re.X)
+SQL_FORBIDDEN = frozenset("""
+    insert update delete merge drop alter create truncate grant revoke execute exec
+    begin declare call commit rollback into lock rename purge flashback
+""".split())
+FROM_IN_FUNCTION = ("extract", "trim", "substring")      # extract(year from d): not a table
+END_OF_FROM = frozenset("where group order having union minus intersect fetch connect start on".split())
+MAX_SQL = 4000
+
+
+class Skip(Exception):
+    """This test case is not converted; the text says why (one plain line)."""
+
+
+def call(method, path, token, timeout=60):
+    req = urllib.request.Request(om.OM + path, method=method, headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        text = r.read()
+    return json.loads(text) if text else {}
+
+
+def get_all(path, token):
+    rows, after = [], None
+    while True:
+        page = call("GET", path + (f"&after={urllib.parse.quote(after)}" if after else ""), token)
+        rows += page.get("data", [])
+        after = (page.get("paging") or {}).get("after")
+        if not after:
+            return rows
+
+
+def link_parts(case):
+    """(schema, TABLE, column or None) from <#E::table::svc.db.schema.TABLE::columns::col>."""
+    parts = case["entityLink"].strip("<>").split("::")
+    fqn = parts[2].split(".")
+    column = parts[4].strip('"').lower() if len(parts) > 4 and parts[3] == "columns" else None
+    return fqn[-2], fqn[-1].upper(), column
+
+
+def params_of(case):
+    return {p.get("name"): p.get("value") for p in case.get("parameterValues") or []}
+
+
+def description_of(case, rules):
+    """One clean line (the web app's limits): the description, else the display name, else the name."""
+    for text in (case.get("description"), case.get("displayName"), case.get("name")):
+        text = re.sub(r"<[^>]+>", " ", str(text or ""))            # the editor may store HTML
+        text = " ".join(text.replace("{", "(").replace("}", ")").replace("*", "").split())
+        if text:
+            return text[:rules.MAX_DESCRIPTION].strip()
+    return "Rule from OpenMetadata"
+
+
+def value_list(raw):
+    """The Allowed Values as a list: the UI stores a JSON array in a string."""
+    if isinstance(raw, list):
+        return raw
+    text = str(raw or "").strip()
+    try:
+        loaded = json.loads(text)
+        return loaded if isinstance(loaded, list) else [loaded]
+    except ValueError:
+        pass
+    return [v.strip().strip("'\"") for v in text.strip("[]").split(",") if v.strip()]
+
+
+def custom_sql(sql, table, schema, tables, rules):
+    """The user's SELECT with the project tables as ref() / source(), or Skip."""
+    text = str(sql or "").replace("\r\n", "\n").strip()
+    if not text:
+        raise Skip("the SQL query is empty")
+    if len(text) > MAX_SQL:
+        raise Skip(f"the SQL query is longer than {MAX_SQL} characters")
+    if ";" in text:
+        raise Skip("the SQL query must not contain a semicolon (;)")
+    if "--" in text or "/*" in text or "*/" in text:
+        raise Skip("the SQL query must not contain comments (-- or /* */)")
+    if "{" in text or "}" in text:
+        raise Skip("the SQL query must not contain curly brackets")
+    tokens, pos = [], 0
+    while pos < len(text):
+        m = SQL_TOKEN.match(text, pos)
+        if m is None:
+            raise Skip(f"the SQL query has a character that is not allowed: {text[pos]!r}")
+        tokens.append([m.lastgroup, m.group()])
+        pos = m.end()
+    real = [i for i, t in enumerate(tokens) if t[0] != "space"]      # positions without the spaces
+    if not real or tokens[real[0]][1].lower() != "select":
+        raise Skip("the SQL query must be one SELECT that returns the bad rows")
+
+    def tok(k):          # k-th real token [kind, text], or [None, ""] past the end
+        return tokens[real[k]] if 0 <= k < len(real) else [None, ""]
+
+    used = set()
+    expect_table = False
+    from_depths, opened_by, depth = set(), [], 0
+    k = 0
+    while k < len(real):
+        kind, value = tok(k)
+        low = value.lower()
+        if kind == "op":
+            if value == "(":
+                prev = tok(k - 1)
+                opened_by.append(prev[1].lower() if prev[0] == "word" else "")
+                depth += 1
+                expect_table = False          # a sub-query in the FROM list
+            elif value == ")":
+                from_depths.discard(depth)
+                depth -= 1
+                if opened_by:
+                    opened_by.pop()
+                if depth < 0:
+                    raise Skip("the brackets ( ) of the SQL query do not match")
+            elif value == "," and depth in from_depths:
+                expect_table = True
+        elif kind == "word":
+            if low in SQL_FORBIDDEN:
+                raise Skip(f"the word '{low}' is not allowed in the SQL query (only a SELECT)")
+            if low.startswith(("dbms_", "utl_")):
+                raise Skip(f"'{value}' is not allowed in the SQL query")
+            if expect_table:
+                expect_table = False
+                name_at, prefix = k, None
+                if tok(k + 1)[1] == "." and tok(k + 2)[0] == "word":      # schema.table
+                    prefix, name_at = value, k + 2
+                name = tok(name_at)[1]
+                known = tables.get(name.upper())
+                if known is None or (prefix is not None and prefix.lower() != schema.lower()) \
+                        or tok(name_at + 1)[1] == ".":
+                    full = name if prefix is None else f"{prefix}.{name}"
+                    raise Skip(f"the SQL query reads {full}, which is not a table of this dbt project")
+                if prefix is not None:           # drop "schema."
+                    for j in range(real[k], real[name_at]):
+                        tokens[j][1] = ""
+                tokens[real[name_at]][1] = rules._dbt_relation(known)
+                used.add(known["name"])
+                k = name_at
+            elif low == "from" and not (opened_by and opened_by[-1] in FROM_IN_FUNCTION):
+                from_depths.add(depth)
+                expect_table = True
+            elif low == "join":
+                expect_table = True
+            elif low in END_OF_FROM:
+                from_depths.discard(depth)
+            elif value.upper() in tables and tok(k + 1)[1] == ".":
+                raise Skip(f"give the table a short name in the SQL query and use it for the columns "
+                           f"(for example:  from {value} t where t.{tok(k + 2)[1] or 'column'} ...)")
+        k += 1
+    if depth != 0:
+        raise Skip("the brackets ( ) of the SQL query do not match")
+    if table["name"] not in used:
+        raise Skip(f"the SQL query must read {table['name']} (the table the test was added on)")
+    lines = [line.rstrip() for line in "".join(t[1] for t in tokens).split("\n")]
+    return "\n".join(line for line in lines if line.strip())
+
+
+# --- the project's own test definitions (Test Library, names cg...) ---------------------------
+# Each builder gets a CgCase and returns the SELECT of the BAD rows (0 rows = PASS). Every table and
+# column name comes from dbt's metadata (checked here), every value is a checked literal.
+PLAIN_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_$#]*$")
+WHOLE_NUMBER = re.compile(r"^\d{1,12}$")
+TEXT, NUMBER, DATE = ("text",), ("number",), ("date",)
+
+
+class CgCase:
+    """The table, column and parameters of one test case of a cg... definition."""
+
+    def __init__(self, tables, table, column, params, rules):
+        self.tables, self.table, self.link_column, self.rules = tables, table, column, rules
+        self.params = {str(k or "").strip().lower(): v for k, v in params.items()}
+
+    # --- checked parts
+    def raw(self, param):
+        value = self.params.get(param.lower())
+        return "" if value is None else str(value).strip()
+
+    def plain_name(self, param):
+        text = self.raw(param)
+        if not text:
+            raise Skip(f"the parameter {param} is empty")
+        if len(text) > 128 or not PLAIN_NAME.match(text):
+            raise Skip(f"the parameter {param} ('{text[:40]}') is not a plain table or column name - refused")
+        return text
+
+    def _checked(self, name, table, kinds, what):
+        column = table["columns"].get(name)
+        if column is None:
+            raise Skip(f"{what}: {table['name']} has no column '{name}'")
+        if kinds and column["kind"] not in kinds:
+            raise Skip(f"{what}: {table['name']}.{name} is a {column['type']} column, "
+                       f"this test needs a {' or '.join(kinds)} column")
+        return name
+
+    def column(self, kinds=None):
+        """The column the test case was added on."""
+        if not self.link_column:
+            raise Skip("this test must be added on a column (Data Observability of the column)")
+        return self._checked(self.link_column, self.table, kinds, "the column of the test")
+
+    def column_param(self, param, kinds=None, table=None):
+        return self._checked(self.plain_name(param).lower(), table or self.table, kinds, f"the parameter {param}")
+
+    def table_param(self, param):
+        name = self.plain_name(param).upper()
+        other = self.tables.get(name)
+        if other is None:
+            raise Skip(f"the parameter {param}: {name} is not a bronze, silver or gold table of this dbt project")
+        bronze = self.table["layer"] == "bronze"
+        if (other["layer"] == "bronze") != bronze:     # else a BRONZE check would test SILVER / GOLD data
+            raise Skip(f"the parameter {param}: a rule on a {self.table['layer']} table may only read "
+                       f"{'bronze' if bronze else 'silver / gold'} tables, not {name}")
+        return other
+
+    def number(self, param, required=True, whole=False):
+        text = self.raw(param)
+        if not text:
+            if required:
+                raise Skip(f"the parameter {param} is empty")
+            return None
+        if not (WHOLE_NUMBER if whole else self.rules.NUMBER).match(text):
+            raise Skip(f"the parameter {param} ('{text[:40]}') is not a "
+                       f"{'whole number (0 or more)' if whole else 'number'} - refused")
+        return text
+
+    def bounds(self, low_param, high_param, whole=False):
+        low = self.number(low_param, required=False, whole=whole)
+        high = self.number(high_param, required=False, whole=whole)
+        if low is None and high is None:
+            raise Skip(f"enter {low_param}, {high_param} or both")
+        if low is not None and high is not None and float(low) > float(high):
+            raise Skip(f"{low_param} must not be greater than {high_param}")
+        return low, high
+
+    def text_literal(self, param):
+        try:
+            return self.rules._literal(self.raw(param), "text", f"the parameter {param}")
+        except self.rules.RuleProblem as exc:
+            raise Skip(str(exc).rstrip("."))
+
+    # --- SQL parts
+    def rel(self, table=None):
+        return self.rules._dbt_relation(table or self.table)
+
+    def current(self, table, alias):
+        """[alias.is_deleted = 'N'] for SILVER / GOLD tables that keep removed rows, else []."""
+        if table["layer"] != "bronze" and "is_deleted" in table["columns"]:
+            return [f"{alias}.is_deleted = 'N'"]
+        return []
+
+    def rows(self, condition):
+        """All columns of the bad rows of the tested table."""
+        where = self.current(self.table, "t")
+        where = where + [f"({condition})" if " or " in condition else condition] if where else [condition]
+        return f"select t.*\nfrom {self.rel()} t\nwhere " + "\n  and ".join(where)
+
+    def lookup(self, table, condition):
+        """exists ( a row of the other table with this condition ), its alias is p."""
+        lines = [condition] + self.current(table, "p")
+        return (f"exists (\n    select 1\n    from {self.rel(table)} p\n    where "
+                + "\n      and ".join(lines) + "\n)")
+
+
+def _cg_no_blank_text(c):
+    col = c.column(TEXT)
+    return c.rows(f"t.{col} is null or trim(t.{col}) is null")
+
+
+def _cg_value_positive(c):
+    return c.rows(f"t.{c.column(NUMBER)} <= 0")
+
+
+def _cg_value_not_negative(c):
+    return c.rows(f"t.{c.column(NUMBER)} < 0")
+
+
+def _cg_valid_email(c):
+    col = c.column(TEXT)
+    return c.rows(f"t.{col} is not null and not regexp_like(t.{col}, '^[^@ ]+@[^@ ]+\\.[^@ ]+$')")
+
+
+def _cg_text_length_between(c):
+    col = c.column(TEXT)
+    low, high = c.bounds("minLength", "maxLength", whole=True)
+    parts = ([f"length(t.{col}) < {low}"] if low is not None else []) \
+        + ([f"length(t.{col}) > {high}"] if high is not None else [])
+    return c.rows(f"t.{col} is not null and ({' or '.join(parts)})")
+
+
+def _cg_matches_pattern(c):
+    col = c.column(TEXT)
+    return c.rows(f"t.{col} is not null and t.{col} not like {c.text_literal('pattern')}")
+
+
+def _cg_flag_yn(c):
+    return c.rows(f"t.{c.column(TEXT)} not in ('Y', 'N')")
+
+
+def _cg_date_not_in_future(c):
+    return c.rows(f"t.{c.column(DATE)} > sysdate")
+
+
+def _cg_unique_combination(c):
+    a, b = c.column_param("columnA"), c.column_param("columnB")
+    where = c.current(c.table, "t")
+    return (f"select t.{a}, t.{b}, count(*) as duplicate_rows\nfrom {c.rel()} t\n"
+            + (f"where {where[0]}\n" if where else "")
+            + f"group by t.{a}, t.{b}\nhaving count(*) > 1")
+
+
+def _cg_row_count_between(c):
+    low, high = c.bounds("minRows", "maxRows", whole=True)
+    where = c.current(c.table, "t")
+    parts = ([f"n.row_count < {low}"] if low is not None else []) \
+        + ([f"n.row_count > {high}"] if high is not None else [])
+    return ("select n.row_count\nfrom (\n    select count(*) as row_count\n"
+            f"    from {c.rel()} t\n" + (f"    where {where[0]}\n" if where else "")
+            + ") n\nwhere " + " or ".join(parts))
+
+
+def _cg_value_exists_in_table(c):
+    col = c.column()
+    ref = c.table_param("refTable")
+    ref_col = c.column_param("refColumn", table=ref)
+    return c.rows(f"t.{col} is not null\n  and not " + c.lookup(ref, f"p.{ref_col} = t.{col}"))
+
+
+def _cg_column_a_less_or_equal_b(c):
+    a, b = c.column_param("columnA", NUMBER + DATE), c.column_param("columnB", NUMBER + DATE)
+    if c.table["columns"][a]["kind"] != c.table["columns"][b]["kind"]:
+        raise Skip(f"columnA ({a}) and columnB ({b}) must both be numbers or both be dates")
+    return c.rows(f"t.{a} is not null and t.{b} is not null and t.{a} > t.{b}")
+
+
+def _cg_percent_between_0_and_100(c):
+    col = c.column(NUMBER)
+    return c.rows(f"t.{col} < 0 or t.{col} > 100")
+
+
+def _cg_price_not_above_mrp(c):
+    price, key = c.column_param("priceColumn", NUMBER), c.column_param("keyColumn")
+    product = c.table_param("productTable")
+    c.column_param("keyColumn", table=product)
+    mrp = c.column_param("mrpColumn", NUMBER, table=product)
+    return c.rows(c.lookup(product, f"p.{key} = t.{key}\n      and t.{price} > p.{mrp}"))
+
+
+def _tolerance(c):
+    tol = c.number("tolerance", required=False) or "0"
+    if float(tol) < 0:
+        raise Skip("the parameter tolerance must not be negative")
+    return tol
+
+
+def _cg_gross_equals_qty_times_price(c):
+    gross = c.column_param("grossColumn", NUMBER)
+    qty, price = c.column_param("qtyColumn", NUMBER), c.column_param("priceColumn", NUMBER)
+    tol = _tolerance(c)
+    return c.rows(f"t.{gross} is not null and t.{qty} is not null and t.{price} is not null\n"
+                  f"       and abs(t.{gross} - t.{qty} * t.{price}) > {tol}")
+
+
+def _cg_net_equals_gross_minus_discount(c):
+    net, gross = c.column_param("netColumn", NUMBER), c.column_param("grossColumn", NUMBER)
+    pct = c.column_param("discountPctColumn", NUMBER)
+    tol = _tolerance(c)
+    return c.rows(f"t.{net} is not null and t.{gross} is not null\n"
+                  f"       and abs(t.{net} - t.{gross} * (1 - nvl(t.{pct}, 0) / 100)) > {tol}")
+
+
+def _cg_good_equals_produced_minus_rejected(c):
+    good, produced = c.column_param("goodColumn", NUMBER), c.column_param("producedColumn", NUMBER)
+    rejected = c.column_param("rejectedColumn", NUMBER)
+    return c.rows(f"t.{good} is not null and t.{produced} is not null\n"
+                  f"       and t.{good} <> t.{produced} - nvl(t.{rejected}, 0)")
+
+
+def _cg_no_sales_for_inactive_product(c):
+    key = c.column_param("keyColumn")
+    product = c.table_param("productTable")
+    c.column_param("keyColumn", table=product)
+    active = c.column_param("activeColumn", TEXT, table=product)
+    return c.rows(c.lookup(product, f"p.{key} = t.{key}\n      and p.{active} = 'N'"))
+
+
+def _cg_stock_not_expired(c):
+    return c.rows(f"t.{c.column(NUMBER)} < 0")
+
+
+def _cg_shipped_within_days(c):
+    return c.rows(f"t.{c.column(NUMBER)} > {c.number('maxDays')}")
+
+
+CG_RULES = {
+    "cgNoBlankText": _cg_no_blank_text,
+    "cgValuePositive": _cg_value_positive,
+    "cgValueNotNegative": _cg_value_not_negative,
+    "cgValidEmail": _cg_valid_email,
+    "cgTextLengthBetween": _cg_text_length_between,
+    "cgMatchesPattern": _cg_matches_pattern,
+    "cgFlagYN": _cg_flag_yn,
+    "cgDateNotInFuture": _cg_date_not_in_future,
+    "cgUniqueCombination": _cg_unique_combination,
+    "cgRowCountBetween": _cg_row_count_between,
+    "cgValueExistsInTable": _cg_value_exists_in_table,
+    "cgColumnALessOrEqualB": _cg_column_a_less_or_equal_b,
+    "cgPercentBetween0And100": _cg_percent_between_0_and_100,
+    "cgPriceNotAboveMrp": _cg_price_not_above_mrp,
+    "cgGrossEqualsQtyTimesPrice": _cg_gross_equals_qty_times_price,
+    "cgNetEqualsGrossMinusDiscount": _cg_net_equals_gross_minus_discount,
+    "cgGoodEqualsProducedMinusRejected": _cg_good_equals_produced_minus_rejected,
+    "cgNoSalesForInactiveProduct": _cg_no_sales_for_inactive_product,
+    "cgStockNotExpired": _cg_stock_not_expired,
+    "cgShippedWithinDays": _cg_shipped_within_days,
+}
+TABLE_LEVEL = {"cgUniqueCombination", "cgRowCountBetween", "cgColumnALessOrEqualB", "cgPriceNotAboveMrp",
+               "cgGrossEqualsQtyTimesPrice", "cgNetEqualsGrossMinusDiscount",
+               "cgGoodEqualsProducedMinusRejected", "cgNoSalesForInactiveProduct"}
+KNOWN_DEFINITIONS = set(COLUMN_TYPES) | {CUSTOM_SQL} | set(CG_RULES)
+
+
+# --- header lines of a rule file ------------------------------------------------------------
+
+def header_of(text, rules):
+    """{key: value} of the "-- key: value" lines at the top of a rule file."""
+    head = {}
+    for line in text.replace("\r\n", "\n").split("\n"):
+        m = rules.HEADER.match(line.strip())
+        if not m:
+            break
+        head.setdefault(m.group(1), m.group(2).strip())
+    return head
+
+
+def with_header(text, key, value):
+    """The file text with "-- key: value" added at the end of its header lines."""
+    lines = text.split("\n")
+    at = next((i for i, line in enumerate(lines) if not line.startswith("--")
+               or line.startswith("-- Returns")), len(lines))
+    return "\n".join(lines[:at] + [f"-- {key}: {value}"] + lines[at:])
+
+
+def without_header(text, key):
+    return "\n".join(line for line in text.split("\n") if not re.match(rf"^--\s*{key}\s*:", line))
+
+
+def plain_text(text):
+    """One line without anything Jinja could read ({ } #)."""
+    return " ".join(re.sub(r"[{}#%]", "", str(text)).split())[:200]
+
+
+def custom_file(rule_id, table, description, severity, sql, rules, *, column="", definition=CUSTOM_SQL,
+                enabled=True, why_off=""):
+    """A custom SQL rule in the format of the hand-written rule files (not editable on the Rules page)."""
+    header = [
+        f"-- rule_id: {rule_id}",
+        f"-- layer: {table['layer']}",
+        f"-- table: {table['model']}",
+        f"-- column: {column}".rstrip(),
+        f"-- description: {description}",
+        f"-- severity: {severity}",
+        "-- rule_type: custom",
+        f"-- created_by: {CREATED_BY}",
+        f"-- test_definition: {definition}",
+    ]
+    if not enabled:
+        header.append(f"-- disabled_by: {CREATED_BY} ({plain_text(why_off)})")
+    # last line of defence: the only Jinja in the file is our own config() and ref()/source()
+    if "{%" in sql or "{#" in sql or sql.count("{{") != sql.count("{{ ref(") + sql.count("{{ source(") \
+            or any("{" in line or "}" in line for line in header):
+        raise Skip("the rule contains text that is not allowed ({{ or {%)")
+    return "\n".join(header + [rules._config_line(severity, enabled),
+                               "-- Returns the BAD rows. 0 rows = PASS.", sql]) + "\n"
+
+
+def convert(case, tables, files, rules, definition_enabled=lambda name: None):
+    """Write the dbt rule file of one test case. Returns (file name, rule type, why it is off or "")
+    or raises Skip. definition_enabled(name) -> False when the test definition is switched off."""
+    definition = case["testDefinition"]["name"]
+    label = case["testDefinition"].get("displayName") or definition
+    if definition not in KNOWN_DEFINITIONS:
+        raise Skip(f"the test type '{label}' cannot be turned into a dbt rule")
+    schema, table_name, column = link_parts(case)
+    table = tables.get(table_name)
+    if table is None:
+        raise Skip(f"{table_name} is not a bronze, silver or gold table of this dbt project")
+    params = params_of(case)
+    description = description_of(case, rules)
+    severity = "warn" if table["layer"] == "bronze" else "error"
+    enabled = definition_enabled(definition) is not False
+    why_off = "" if enabled else f"its test definition {definition} is switched off in the Test Library"
+
+    if definition in CG_RULES:
+        cg_column = "" if definition in TABLE_LEVEL else (column or "")
+        sql = CG_RULES[definition](CgCase(tables, table, None if definition in TABLE_LEVEL else column,
+                                          params, rules))
+        rule_type = definition
+
+        def render(rule_id):
+            return custom_file(rule_id, table, description, severity, sql, rules, column=cg_column,
+                               definition=definition, enabled=enabled, why_off=why_off)
+    elif definition == CUSTOM_SQL:
+        strategy = str(params.get("strategy") or "ROWS").strip().upper()
+        operator = str(params.get("operator") or "<=").strip()
+        try:
+            zero = float(str(params.get("threshold") or "0").strip()) == 0
+        except ValueError:
+            zero = False
+        if strategy != "ROWS" or operator not in ("<=", "==") or not zero:
+            raise Skip("only the form 'the query returns the bad rows, 0 rows = pass' is supported "
+                       "(Strategy ROWS, Threshold 0 or empty, Operator empty)")
+        sql = custom_sql(params.get("sqlExpression"), table, schema, tables, rules)
+        rule_type = "custom"
+
+        def render(rule_id):
+            return custom_file(rule_id, table, description, severity, sql, rules,
+                               enabled=enabled, why_off=why_off)
+    else:
+        rule_type = COLUMN_TYPES[definition]
+        if rule_type == "between":
+            rule_params = {"min": params.get("minValue"), "max": params.get("maxValue")}
+        elif rule_type == "accepted_values":
+            rule_params = {"values": value_list(params.get("allowedValues"))}
+        else:
+            rule_params = {}
+        try:
+            spec = rules.RuleSpec(tables, table_name, column, rule_type, rule_params)
+        except rules.RuleProblem as exc:
+            raise Skip(str(exc).rstrip("."))
+
+        def render(rule_id):
+            text = rules.render_file(rule_id=rule_id, spec=spec, description=description,
+                                     severity=severity, created_by=CREATED_BY, enabled=enabled)
+            text = with_header(text, "test_definition", definition)
+            return text if enabled else with_header(text, "disabled_by", f"{CREATED_BY} ({why_off})")
+    try:
+        with files.lock:
+            rule_id = files.next_rule_id()
+            if not rules.RULE_ID.match(rule_id):
+                raise Skip("there is no free rule id left (R999 is used)")
+            name = f"{rule_id}_{rules._slug(description)}_{table['layer']}"
+            files.write(name, render(rule_id))
+    except rules.RuleProblem as exc:
+        raise Skip(str(exc).rstrip("."))
+    return name, rule_type, why_off
+
+
+def load_state():
+    try:
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state):
+    if state:
+        STATE_FILE.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    elif STATE_FILE.exists():
+        STATE_FILE.unlink()
+
+
+def remove_case(case_id, token):
+    """Delete the original test case. Returns None when it is gone, else the reason."""
+    try:
+        call("DELETE", f"/dataQuality/testCases/{case_id}?hardDelete=true&recursive=true", token)
+        return None
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        return f"HTTP {e.code}" + (" - the ingestion-bot is not allowed to delete it" if e.code == 403 else "")
+    except (urllib.error.URLError, OSError) as e:
+        return type(e).__name__
+
+
+# --- rules deleted in OpenMetadata ----------------------------------------------------------
+
+def openmetadata_rule_files(directory=None):
+    """{rule name: path} of the rule files that came from OpenMetadata (header "-- created_by: openmetadata").
+    Rule files made elsewhere (the Rules page of the upload app, by hand) are never listed."""
+    found = {}
+    try:
+        paths = sorted(p for p in Path(directory or RULES_DIR).iterdir()
+                       if p.is_file() and p.suffix.lower() == ".sql")
+    except OSError:
+        return found
+    for path in paths:
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()[:15]
+        except (OSError, UnicodeDecodeError):
+            continue
+        for line in lines:
+            m = re.match(r"^--\s*created_by\s*:\s*(.*)$", line.strip(), re.I)
+            if m and m.group(1).strip().lower() == CREATED_BY:
+                found[path.stem] = path
+    return found
+
+
+def dbt_cases_by_name(token):
+    """{name: test case} of this service, soft-deleted ones included (a live one wins over a deleted one)."""
+    cases = {}
+    for c in get_all("/dataQuality/testCases?limit=1000&include=all&fields=testDefinition", token):
+        if f"::{om.SERVICE}." in c["entityLink"] and (c["name"] not in cases or not c.get("deleted")):
+            cases[c["name"]] = c
+    return cases
+
+
+def load_seen():
+    """(the rules whose dbt test case was seen in OpenMetadata, did the file exist?)"""
+    try:
+        seen = json.loads(SEEN_FILE.read_text(encoding="utf-8"))
+        return (seen if isinstance(seen, dict) else {}), True
+    except (OSError, ValueError):
+        return {}, False
+
+
+def save_seen(seen):
+    tmp = SEEN_FILE.with_name(SEEN_FILE.name + ".tmp")
+    tmp.write_text(json.dumps(seen, indent=2), encoding="utf-8")
+    os.replace(tmp, SEEN_FILE)
+
+
+def tests_with_results():
+    """Names of the dbt tests that have a result in dbt's last result files. Used ONCE only, the first
+    time (no SEEN_FILE yet): a rule with results from earlier runs was sent to OpenMetadata before."""
+    names = set()
+    for path in RESULT_FILES:
+        try:
+            for r in json.loads(path.read_text(encoding="utf-8")).get("results", []):
+                parts = r.get("unique_id", "").split(".")
+                if parts[0] == "test" and len(parts) > 2:
+                    names.add(parts[2])
+        except (OSError, ValueError):
+            pass
+    return names
+
+
+def wants_delete(case):
+    """The user wrote DELETE at the start of the description (OpenMetadata's own Delete refuses a test
+    case that has results)."""
+    text = re.sub(r"<[^>]+>", " ", str(case.get("description") or ""))
+    return text.strip().upper().startswith(DELETE_WORD)
+
+
+def wants_disable(case):
+    """The description starts with the word DISABLE: the rule is switched off (its file stays)."""
+    text = re.sub(r"<[^>]+>", " ", str(case.get("description") or ""))
+    return DISABLE_WORD.match(text.strip()) is not None
+
+
+def definition_switch(token):
+    """name -> True / False (the Test Library switch) / None (not found); one call per name, remembered."""
+    known = {}
+
+    def enabled(name):
+        if name not in known:
+            try:
+                d = call("GET", "/dataQuality/testDefinitions/name/" + urllib.parse.quote(name, safe=""), token)
+                known[name] = d.get("enabled") is not False
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise
+                known[name] = None
+        return known[name]
+    return enabled
+
+
+def switch_rules(cases, definition_enabled, rules, directory=None):
+    """Switch rule files from OpenMetadata off / on again:
+      off - its test definition (the one it was made from, or the one of its test case now) is switched
+            off in the Test Library, or the description of its test case starts with DISABLE;
+      on  - none of that any more, and the sync had switched it off itself ("-- disabled_by: openmetadata").
+    The file stays; dbt skips it ({{ config(enabled=false ...) }}). One line per switched-off rule."""
+    files = rules.RuleFiles(Path(directory or RULES_DIR))
+    for name, path in openmetadata_rule_files(directory).items():
+        text = path.read_text(encoding="utf-8")
+        head = header_of(text, rules)
+        enabled_now = rules.parse_file(name, text)["enabled"]
+        ours = head.get("disabled_by", "").lower().startswith(CREATED_BY)
+        case = cases.get(name)
+        if case is not None and case.get("deleted"):
+            case = None
+        reasons = []
+        own = head.get("test_definition") or DEFINITION_OF_TYPE.get(head.get("rule_type", "").lower())
+        current = ((case or {}).get("testDefinition") or {}).get("name")
+        for definition in dict.fromkeys(d for d in (own, current) if d):
+            if definition_enabled(definition) is False:
+                reasons.append(f"its test definition {plain_text(definition)} is switched off in the Test Library")
+        if case is not None and wants_disable(case):
+            reasons.append("the description of its test case starts with DISABLE")
+        why = "; ".join(reasons)
+        if reasons and enabled_now:
+            text = rules.set_enabled(without_header(text, "disabled_by"), False)
+            files.write(name, with_header(text, "disabled_by", f"{CREATED_BY} ({why})"))
+            print(f"Rule {name} SWITCHED OFF ({why}) - the rule file is kept, dbt does not run it.")
+        elif reasons:
+            print(f"Rule {name} is switched off ({why}) - not run.")
+        elif not enabled_now and ours:
+            files.write(name, rules.set_enabled(without_header(text, "disabled_by"), True))
+            print(f"Rule {name} SWITCHED ON again (switched on in OpenMetadata) - dbt runs it again.")
+        elif not enabled_now:
+            print(f"Rule {name} is switched off on the Rules page of the upload app - not run.")
+
+
+def mark_seen(token):
+    """Remember the rules whose dbt test case is in OpenMetadata now (called after a push)."""
+    files = openmetadata_rule_files()
+    cases = dbt_cases_by_name(token)
+    seen, _ = load_seen()
+    for name in files:
+        case = cases.get(name)
+        if case is not None and not case.get("deleted"):
+            seen.setdefault(name, {"seen_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+    save_seen({name: seen[name] for name in seen if name in files})
+
+
+def remove_deleted_rules(token):
+    """Remove the rule files of rules the user deleted in OpenMetadata. A rule counts as deleted when
+      - its test case is soft-deleted there, or
+      - its test case is gone AND was seen there before (so a rule that was never pushed is kept), or
+      - the description of its test case starts with DELETE.
+    Only rule files with "-- created_by: openmetadata" are looked at."""
+    files = openmetadata_rule_files()
+    seen, had_state = load_seen()
+    if not files:
+        if not had_state or seen:
+            save_seen({})
+        return
+    cases = dbt_cases_by_name(token)
+    first_time = set() if had_state else tests_with_results()
+    for name, path in files.items():
+        case = cases.get(name)
+        why = None
+        if case is None:
+            if name in seen:
+                why = "its test case is not there any more"
+            elif name in first_time:
+                why = "its test case is not there any more; it has results from earlier runs"
+            else:
+                print(f"Rule {name} is not in OpenMetadata yet (its results were not sent so far) - kept.")
+        elif case.get("deleted"):
+            why = "its test case was deleted there"
+        elif wants_delete(case):
+            why = f"its description starts with {DELETE_WORD}"
+        else:
+            seen.setdefault(name, {"seen_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+        if why is None:
+            continue
+        try:
+            path.unlink()
+        except OSError as exc:
+            print(f"Rule {name} was deleted in OpenMetadata ({why}) but its rule file could not be removed: {exc}")
+            continue
+        seen.pop(name, None)
+        print(f"Rule {name} was deleted in OpenMetadata ({why}) - rule file removed.")
+        if case is not None:                 # the left-over test case must not linger
+            problem = remove_case(case["id"], token)
+            if problem:
+                print(f"  Its test case could not be removed in OpenMetadata ({problem}); "
+                      "the next push removes it.")
+    save_seen({name: seen[name] for name in seen if (RULES_DIR / f"{name}.sql").exists()})
+
+
+def main():
+    try:
+        with urllib.request.urlopen(om.OM + "/system/version", timeout=PING_SECONDS) as r:
+            r.read()
+    except (urllib.error.URLError, OSError):
+        print("OpenMetadata is not running - no rules are read from it.")
+        return
+    token = om.token()
+
+    if sys.argv[1:] == ["--seen"]:           # after a push: only remember which rules are there now
+        mark_seen(token)
+        return
+    try:                                     # rules deleted in OpenMetadata: their rule files go too
+        remove_deleted_rules(token)
+    except Exception as e:                   # must never stop the new rules below (or dbt)
+        print(f"Deleted rules not checked: {type(e).__name__}: {e}")
+
+    definition_enabled = definition_switch(token)
+    if openmetadata_rule_files():            # switched off / on again in OpenMetadata (Test Library, DISABLE)
+        try:
+            sys.path.insert(0, str(om.ROOT))
+            from upload_app.backend import rules
+            switch_rules(dbt_cases_by_name(token), definition_enabled, rules)
+        except Exception as e:               # must never stop the new rules below (or dbt)
+            print(f"Switched-off rules not checked: {type(e).__name__}: {e}")
+
+    # Test cases made in OpenMetadata use its own test types; the ones from dbt use the dbt types.
+    ui_definitions = {d["name"] for d in
+                      get_all("/dataQuality/testDefinitions?limit=200&testPlatform=OpenMetadata", token)}
+    ui_definitions |= KNOWN_DEFINITIONS
+    cases = get_all("/dataQuality/testCases?limit=1000&fields=testDefinition", token)
+    cases = [c for c in cases if f"::{om.SERVICE}." in c["entityLink"]
+             and (c.get("testDefinition") or {}).get("name") in ui_definitions]
+
+    # Rules written earlier whose original could not be deleted then: try again, never write a second file.
+    state = load_state()
+    by_id = {c["id"]: c for c in cases}
+    done = set()
+    for case_id in list(state):
+        if case_id in by_id:
+            done.add(case_id)
+            why = remove_case(case_id, token)
+            if why:
+                print(f"Rule {state[case_id]['file']} is a dbt rule already, but its original test case "
+                      f"'{state[case_id]['name']}' is still in OpenMetadata ({why}). Delete it there by hand.")
+                continue
+        del state[case_id]
+    save_state(state)
+    cases = [c for c in cases if c["id"] not in done]
+    if not cases:
+        print("No new rules in OpenMetadata.")
+        return
+
+    # Only now the slower part: the rule writer of the upload app and dbt's table list.
+    sys.path.insert(0, str(om.ROOT))
+    from upload_app.backend import rules
+    from upload_app.backend.catalog import Catalog
+    from remove_old_tests import dbt_test_names
+
+    if not (om.TARGET / "manifest.json").exists() or not (om.TARGET / "catalog.json").exists():
+        print(f"{len(cases)} test case(s) added in OpenMetadata are not turned into dbt rules yet: "
+              "run .\\run_dbt.ps1 docs generate once (manifest.json / catalog.json are missing).")
+        return
+    dbt_tests = dbt_test_names(om.TARGET / "manifest.json")
+    tables = rules.known_tables(Catalog(om.TARGET))
+    files = rules.RuleFiles(om.ROOT / "dbt_project" / "tests" / "business_rules")
+
+    written, skipped, off = [], [], []
+    for case in sorted(cases, key=lambda c: (c.get("updatedAt") or 0, c["name"])):
+        if case["name"] in dbt_tests:        # a dbt test after all
+            continue
+        table_name = link_parts(case)[1]
+        if wants_disable(case):              # becomes a rule once the word is removed
+            off.append(f"Switched off (description starts with DISABLE) - not turned into a dbt rule while "
+                       f"it is: '{case['name']}' on {table_name}.")
+            continue
+        try:
+            name, rule_type, why_off = convert(case, tables, files, rules, definition_enabled)
+        except Skip as why:
+            skipped.append(f"Not turned into a dbt rule (left as it is in OpenMetadata): "
+                           f"'{case['name']}' on {table_name} - {why}.")
+            continue
+        state[case["id"]] = {"name": case["name"], "file": name}
+        save_state(state)                    # remembered before the delete: never a second file
+        why = remove_case(case["id"], token)
+        note = ""
+        if why is None:
+            del state[case["id"]]
+            save_state(state)
+        else:
+            note = (f"  - its original test case '{case['name']}' could not be deleted in OpenMetadata "
+                    f"({why}): delete it there by hand")
+        if why_off:
+            note += f"  - SWITCHED OFF ({why_off}): the file is kept, dbt does not run it"
+        written.append(f"  {name}  ({table_name}, {rule_type}){note}")
+
+    if written:
+        word = "rule" if len(written) == 1 else "rules"
+        print(f"{len(written)} new {word} from OpenMetadata (now in dbt_project\\tests\\business_rules):")
+        for line in written:
+            print(line)
+    elif not skipped and not off:
+        print("No new rules in OpenMetadata.")
+    for line in skipped + off:
+        print(line)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except urllib.error.HTTPError as e:
+        hint = f" - the token in {om.token_source()} is no longer valid" if e.code == 401 else ""
+        print(f"Rules from OpenMetadata not read: it answered HTTP {e.code}{hint}.")
+    except SystemExit as e:
+        if isinstance(e.code, str):
+            print(f"Rules from OpenMetadata not read: {e.code}")
+    except Exception as e:      # must never stop dbt
+        print(f"Rules from OpenMetadata not read: {type(e).__name__}: {e}")
+    sys.exit(0)

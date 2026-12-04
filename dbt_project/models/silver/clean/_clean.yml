@@ -1,0 +1,168 @@
+version: 2
+models:
+- name: slv_products
+  description: >-
+    Clean product master, one row per SKU. Text trimmed, is_active standardised to Y/N (repaired, not
+    rejected). Extra copies of a duplicate SKU (R007) and rows without sku_id (R000) go to
+    slv_products_rejected instead. Every bronze row is in exactly one of the two tables (counting current rows). Incremental: new rows are
+    inserted, changed rows updated, unchanged rows skipped; rows gone from the latest clean data stay with
+    is_deleted = Y.
+  columns:
+  - name: sku_id
+    description: Business key of the product (stock keeping unit), e.g. SKU001.
+  - name: product_name
+    description: Product name shown on the pack.
+  - name: category
+    description: Product category - Home Care, Personal Care or Food & Beverages.
+  - name: pack_size
+    description: Pack size as text, e.g. 500 ml or 1 kg.
+  - name: mrp
+    description: Maximum retail price of one unit (INR).
+  - name: shelf_life_days
+    description: Days from manufacture until the product expires.
+  - name: is_active
+    description: Y = on sale, N = discontinued (raw values Y / YES / ACTIVE in any case become Y).
+  - name: loaded_at
+    description: When the source row was loaded into BRONZE (the load in which the row was last inserted or changed).
+  - name: inserted_at
+    description: When this row was first inserted into the table (never changed by later runs).
+  - name: updated_at
+    description: When this row was last inserted or changed (insert, update or soft delete).
+  - name: is_deleted
+    description: >-
+      N = current row (in the latest clean data). Y = soft-deleted: no longer in the latest clean data
+      (removed from the source or now rejected); the row keeps its last good values.
+
+- name: slv_distributors
+  description: >-
+    Clean distributor list, one row per distributor. Text trimmed, email lower case (blank becomes NULL
+    and has_email = N, R008), is_active standardised to Y/N (R009) - both repaired, not rejected. Extra
+    copies of a duplicate distributor (R007) and rows without distributor_id (R000) go to
+    slv_distributors_rejected instead. Every bronze row is in exactly one of the two tables (counting current rows). Incremental: new rows are
+    inserted, changed rows updated, unchanged rows skipped; rows gone from the latest clean data stay with
+    is_deleted = Y.
+  columns:
+  - name: distributor_id
+    description: Business key of the distributor, e.g. DIS001.
+  - name: distributor_name
+    description: Trading name of the distributor.
+  - name: region
+    description: Sales region - North, South, East or West.
+  - name: city
+    description: City where the distributor is based.
+  - name: email
+    description: Contact email, trimmed and lower case; NULL when it arrived blank.
+  - name: has_email
+    description: Y = the distributor has an email address, N = it arrived blank.
+  - name: is_active
+    description: Y = active, N = inactive (raw values Y / YES / ACTIVE in any case become Y).
+  - name: loaded_at
+    description: When the source row was loaded into BRONZE (the load in which the row was last inserted or changed).
+  - name: inserted_at
+    description: When this row was first inserted into the table (never changed by later runs).
+  - name: updated_at
+    description: When this row was last inserted or changed (insert, update or soft delete).
+  - name: is_deleted
+    description: >-
+      N = current row (in the latest clean data). Y = soft-deleted: no longer in the latest clean data
+      (removed from the source or now rejected); the row keeps its last good values.
+
+- name: slv_production_batches
+  description: >-
+    Valid production batches, one row per batch. Batches whose expiry date is not after the manufacturing
+    date (R002), with more units rejected than produced (R005), for an unknown SKU (R006), extra copies of
+    a duplicate batch_id (R007) or without batch_id (R000) go to slv_production_batches_rejected instead.
+    Every bronze row is in exactly one of the two tables (counting current rows). Incremental: new rows are
+    inserted, changed rows updated, unchanged rows skipped; rows gone from the latest clean data stay with
+    is_deleted = Y.
+  columns:
+  - name: batch_id
+    description: Business key of the production batch.
+  - name: plant_id
+    description: Plant that made the batch.
+  - name: sku_id
+    description: Product made in the batch.
+  - name: mfg_date
+    description: Manufacturing date.
+  - name: expiry_date
+    description: Expiry date of the batch (always after mfg_date).
+  - name: qty_produced
+    description: Units produced in the batch.
+  - name: qty_rejected
+    description: Units rejected by quality control (never more than qty_produced).
+  - name: loaded_at
+    description: When the source row was loaded into BRONZE (the load in which the row was last inserted or changed).
+  - name: inserted_at
+    description: When this row was first inserted into the table (never changed by later runs).
+  - name: updated_at
+    description: When this row was last inserted or changed (insert, update or soft delete).
+  - name: is_deleted
+    description: >-
+      N = current row (in the latest clean data). Y = soft-deleted: no longer in the latest clean data
+      (removed from the source or now rejected); the row keeps its last good values.
+
+- name: slv_inventory
+  description: >-
+    Valid stock snapshots, one row per warehouse + batch + snapshot date. Rows with a missing key (R000),
+    an unknown SKU (R006), extra copies of a duplicate key (R007), negative stock (R010) or a batch that
+    was rejected or is unknown (R012) go to slv_inventory_rejected instead. Every bronze row is in
+    exactly one of the two tables.
+  columns:
+  - name: warehouse_id
+    description: Warehouse holding the stock.
+  - name: sku_id
+    description: Product in stock.
+  - name: batch_id
+    description: Production batch the stock comes from (always a valid batch in slv_production_batches).
+  - name: snapshot_date
+    description: Date the stock was counted.
+  - name: qty_on_hand
+    description: Units in stock on the snapshot date (never negative).
+  - name: loaded_at
+    description: When the source row was loaded into BRONZE (the load in which the row was last inserted or changed).
+  - name: inserted_at
+    description: When this row was first inserted into the table (never changed by later runs).
+  - name: updated_at
+    description: When this row was last inserted or changed (insert, update or soft delete).
+  - name: is_deleted
+    description: >-
+      N = current row (in the latest clean data). Y = soft-deleted: no longer in the latest clean data
+      (removed from the source or now rejected); the row keeps its last good values.
+
+- name: slv_sales_orders
+  description: >-
+    Valid sales order lines, one row per order + line. Lines with a missing key (R000), qty <= 0 (R001),
+    shipped before ordered (R003), priced above MRP (R004), for an unknown SKU (R006), extra copies of a
+    duplicate line (R007) or for an unknown distributor (R011) go to slv_sales_orders_rejected instead.
+    Lines with no ship date are pending and kept. Every bronze row is in exactly one of the two tables (counting current rows). Incremental: new rows are
+    inserted, changed rows updated, unchanged rows skipped; rows gone from the latest clean data stay with
+    is_deleted = Y.
+  columns:
+  - name: order_id
+    description: Business key of the sales order.
+  - name: line_no
+    description: Line number within the order.
+  - name: distributor_id
+    description: Distributor who placed the order.
+  - name: sku_id
+    description: Product ordered.
+  - name: order_date
+    description: Date the order was placed.
+  - name: ship_date
+    description: Date the line was shipped; NULL while the line is pending.
+  - name: qty
+    description: Units ordered (always greater than 0).
+  - name: unit_price
+    description: Selling price of one unit (INR) before discount; never above the product's MRP.
+  - name: discount_pct
+    description: Line discount in percent (0-100).
+  - name: loaded_at
+    description: When the source row was loaded into BRONZE (the load in which the row was last inserted or changed).
+  - name: inserted_at
+    description: When this row was first inserted into the table (never changed by later runs).
+  - name: updated_at
+    description: When this row was last inserted or changed (insert, update or soft delete).
+  - name: is_deleted
+    description: >-
+      N = current row (in the latest clean data). Y = soft-deleted: no longer in the latest clean data
+      (removed from the source or now rejected); the row keeps its last good values.

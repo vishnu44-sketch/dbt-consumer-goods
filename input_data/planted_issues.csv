@@ -1,0 +1,94 @@
+file,row_number,column,rule,issue
+distributors.xlsx,8,email,R008,email is blank
+distributors.xlsx,13,is_active,R009,is_active = 'Yes' (allowed: Y/N)
+distributors.xlsx,20,email,R008,email is blank
+distributors.xlsx,25,email,R008,email is blank
+distributors.xlsx,31,is_active,R009,is_active = 'Active' (allowed: Y/N)
+inventory.xlsx,124,qty_on_hand,R010,qty_on_hand is negative
+inventory.xlsx,299,qty_on_hand,R010,qty_on_hand is negative
+inventory.xlsx,471,qty_on_hand,R010,qty_on_hand is negative
+inventory.xlsx,596,sku_id,R006,sku_id SKU999 is not in products.xlsx
+inventory.xlsx,738,qty_on_hand,R010,qty_on_hand is negative
+inventory.xlsx,763,qty_on_hand,R010,qty_on_hand is negative
+inventory.xlsx,883,qty_on_hand,R010,qty_on_hand is negative
+inventory.xlsx,1006,qty_on_hand,R010,qty_on_hand is negative
+inventory.xlsx,1289,sku_id,R006,sku_id SKU999 is not in products.xlsx
+inventory.xlsx,1323,qty_on_hand,R010,qty_on_hand is negative
+inventory.xlsx,1467,qty_on_hand,R010,qty_on_hand is negative
+inventory.xlsx,1524,sku_id,R006,sku_id SKU999 is not in products.xlsx
+inventory.xlsx,1525,sku_id,R006,sku_id SKU999 is not in products.xlsx
+inventory.xlsx,1760,qty_on_hand,R010,qty_on_hand is negative
+inventory.xlsx,2692,sku_id,R006,sku_id SKU999 is not in products.xlsx
+production_batches.xlsx,137,expiry_date,R002,expiry_date is on or before mfg_date
+production_batches.xlsx,155,qty_rejected,R005,qty_rejected is greater than qty_produced
+production_batches.xlsx,212,expiry_date,R002,expiry_date is on or before mfg_date
+production_batches.xlsx,436,expiry_date,R002,expiry_date is on or before mfg_date
+production_batches.xlsx,447,expiry_date,R002,expiry_date is on or before mfg_date
+production_batches.xlsx,571,qty_rejected,R005,qty_rejected is greater than qty_produced
+production_batches.xlsx,582,expiry_date,R002,expiry_date is on or before mfg_date
+production_batches.xlsx,791,expiry_date,R002,expiry_date is on or before mfg_date
+production_batches.xlsx,865,qty_rejected,R005,qty_rejected is greater than qty_produced
+production_batches.xlsx,893,qty_rejected,R005,qty_rejected is greater than qty_produced
+production_batches.xlsx,1081,expiry_date,R002,expiry_date is on or before mfg_date
+production_batches.xlsx,1150,expiry_date,R002,expiry_date is on or before mfg_date
+production_batches.xlsx,1152,expiry_date,R002,expiry_date is on or before mfg_date
+production_batches.xlsx,1177,qty_rejected,R005,qty_rejected is greater than qty_produced
+production_batches.xlsx,1234,expiry_date,R002,expiry_date is on or before mfg_date
+production_batches.xlsx,1246,qty_rejected,R005,qty_rejected is greater than qty_produced
+production_batches.xlsx,1325,qty_rejected,R005,qty_rejected is greater than qty_produced
+production_batches.xlsx,1376,qty_rejected,R005,qty_rejected is greater than qty_produced
+production_batches.xlsx,1399,qty_rejected,R005,qty_rejected is greater than qty_produced
+production_batches.xlsx,1468,qty_rejected,R005,qty_rejected is greater than qty_produced
+products.xlsx,6,is_active,R009,is_active = 'Yes' (allowed: Y/N)
+products.xlsx,19,sku_id,R007,duplicate sku_id SKU017 (row appears twice)
+products.xlsx,35,is_active,R009,is_active = 'y' (allowed: Y/N)
+sales_orders.xlsx,300,unit_price,R004,unit_price is above product mrp (44)
+sales_orders.xlsx,333,ship_date,R003,ship_date is before order_date
+sales_orders.xlsx,349,sku_id,R006,sku_id SKU999 is not in products.xlsx
+sales_orders.xlsx,419,(all),R007,exact duplicate of order SO000142 line 2
+sales_orders.xlsx,507,sku_id,R006,sku_id SKU999 is not in products.xlsx
+sales_orders.xlsx,723,sku_id,R006,sku_id SKU999 is not in products.xlsx
+sales_orders.xlsx,822,(all),R007,exact duplicate of order SO000278 line 1
+sales_orders.xlsx,884,unit_price,R004,unit_price is above product mrp (112)
+sales_orders.xlsx,1130,(all),R007,exact duplicate of order SO000372 line 5
+sales_orders.xlsx,1242,sku_id,R006,sku_id SKU999 is not in products.xlsx
+sales_orders.xlsx,1362,qty,R001,qty is zero or negative
+sales_orders.xlsx,1460,sku_id,R006,sku_id SKU999 is not in products.xlsx
+sales_orders.xlsx,1586,unit_price,R004,unit_price is above product mrp (65)
+sales_orders.xlsx,1765,qty,R001,qty is zero or negative
+sales_orders.xlsx,1842,qty,R001,qty is zero or negative
+sales_orders.xlsx,2054,sku_id,R006,sku_id SKU999 is not in products.xlsx
+sales_orders.xlsx,2064,unit_price,R004,unit_price is above product mrp (439)
+sales_orders.xlsx,2080,unit_price,R004,unit_price is above product mrp (314)
+sales_orders.xlsx,2093,ship_date,R003,ship_date is before order_date
+sales_orders.xlsx,2098,unit_price,R004,unit_price is above product mrp (460)
+sales_orders.xlsx,2099,qty,R001,qty is zero or negative
+sales_orders.xlsx,2146,qty,R001,qty is zero or negative
+sales_orders.xlsx,2169,qty,R001,qty is zero or negative
+sales_orders.xlsx,2397,sku_id,R006,sku_id SKU999 is not in products.xlsx
+sales_orders.xlsx,2489,ship_date,R003,ship_date is before order_date
+sales_orders.xlsx,2533,ship_date,R003,ship_date is before order_date
+sales_orders.xlsx,2536,ship_date,R003,ship_date is before order_date
+sales_orders.xlsx,2812,distributor_id,R011,distributor_id DIS999 is not in distributors.xlsx
+sales_orders.xlsx,2888,ship_date,R003,ship_date is before order_date
+sales_orders.xlsx,2921,unit_price,R004,unit_price is above product mrp (207)
+sales_orders.xlsx,3023,ship_date,R003,ship_date is before order_date
+sales_orders.xlsx,3024,unit_price,R004,unit_price is above product mrp (127)
+sales_orders.xlsx,3034,(all),R007,exact duplicate of order SO001017 line 3
+sales_orders.xlsx,3252,ship_date,R003,ship_date is before order_date
+sales_orders.xlsx,3382,unit_price,R004,unit_price is above product mrp (439)
+sales_orders.xlsx,3405,distributor_id,R011,distributor_id DIS999 is not in distributors.xlsx
+sales_orders.xlsx,3409,qty,R001,qty is zero or negative
+sales_orders.xlsx,3492,qty,R001,qty is zero or negative
+sales_orders.xlsx,3549,sku_id,R006,sku_id SKU999 is not in products.xlsx
+sales_orders.xlsx,3574,unit_price,R004,unit_price is above product mrp (85)
+sales_orders.xlsx,3645,sku_id,R006,sku_id SKU999 is not in products.xlsx
+sales_orders.xlsx,3704,distributor_id,R011,distributor_id DIS999 is not in distributors.xlsx
+sales_orders.xlsx,3752,(all),R007,exact duplicate of order SO001266 line 4
+sales_orders.xlsx,3842,qty,R001,qty is zero or negative
+sales_orders.xlsx,4196,sku_id,R006,sku_id SKU999 is not in products.xlsx
+sales_orders.xlsx,4204,ship_date,R003,ship_date is before order_date
+sales_orders.xlsx,4801,distributor_id,R011,distributor_id DIS999 is not in distributors.xlsx
+sales_orders.xlsx,4912,ship_date,R003,ship_date is before order_date
+sales_orders.xlsx,4932,distributor_id,R011,distributor_id DIS999 is not in distributors.xlsx
+sales_orders.xlsx,4950,qty,R001,qty is zero or negative

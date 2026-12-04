@@ -1,0 +1,26 @@
+# secrets - the Oracle login lives only here
+.env
+
+# Python
+.venv/
+__pycache__/
+
+# dbt output
+dbt_project/target/
+dbt_project/target_*/
+dbt_project/logs/
+dbt_project/logs_*/
+dbt_project/dbt_packages/
+dbt_project/.user.yml
+logs/
+
+# upload app (Next.js)
+upload_app/frontend/node_modules/
+upload_app/frontend/.next/
+upload_app/frontend/out/
+upload_app/frontend/.env.local
+
+# upload app (backend) - checked files waiting for Send
+upload_app/backend/staging/*
+!upload_app/backend/staging/.gitkeep
+.pytest_cache/

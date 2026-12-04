@@ -1,0 +1,18 @@
+# Connection details come from environment variables, which run_dbt.ps1 and
+# run_demo.ps1 load from the .env file. No password is stored here.
+consumer_goods:
+  target: dev
+  outputs:
+    dev:
+      type: oracle
+      # The Oracle server is on AWS; some new connections get no answer (DPY-6005).
+      # transport_connect_timeout=1 : wait only 1 second for an answer (default is 20)
+      # retry_count=8, retry_delay=1: then try again after 1 second, up to 8 times
+      # Tested: full "dbt test" takes about 50 seconds instead of about 4 minutes.
+      connection_string: "tcp://{{ env_var('ORACLE_HOST') }}:{{ env_var('ORACLE_PORT') }}/{{ env_var('ORACLE_SERVICE') }}?retry_count=8&retry_delay=1&transport_connect_timeout=1"
+      service: "{{ env_var('ORACLE_SERVICE') }}"
+      database: "{{ env_var('ORACLE_SERVICE') }}"
+      user: "{{ env_var('ORACLE_USER') }}"
+      pass: "{{ env_var('ORACLE_PASSWORD') }}"
+      schema: "{{ env_var('ORACLE_USER') | upper }}"
+      threads: 4

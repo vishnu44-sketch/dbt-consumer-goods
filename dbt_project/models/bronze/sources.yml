@@ -1,0 +1,109 @@
+version: 2
+
+sources:
+  - name: bronze
+    description: >
+      BRONZE layer: raw tables loaded from the Excel files in input_data\,
+      exactly as received (bad rows included), plus a LOADED_AT timestamp.
+      The tests below only WARN - they count the bad rows that arrived.
+      The SILVER models fix what can be fixed and remove what can't.
+    schema: "{{ env_var('ORACLE_USER') | upper }}"
+    tables:
+
+      - name: brz_products
+        description: Product master (one row per SKU) as received from products.xlsx.
+        columns:
+          - name: sku_id
+            description: Business key of the product (stock keeping unit), e.g. SKU001.
+          - name: product_name
+            description: Product name shown on the pack.
+          - name: category
+            description: Product category - Home Care, Personal Care or Food & Beverages.
+          - name: pack_size
+            description: Pack size as text, e.g. 500 ml or 1 kg.
+          - name: mrp
+            description: Maximum retail price of one unit (INR). No sale may be priced above it.
+          - name: shelf_life_days
+            description: Days from manufacture until the product expires.
+          - name: is_active
+            description: Y = on sale, N = discontinued. Raw data also contains 'y' and 'Yes'.
+          - name: loaded_at
+            description: When the row was loaded into the BRONZE table.
+
+      - name: brz_distributors
+        description: Distributors who buy from us, as received from distributors.xlsx.
+        columns:
+          - name: distributor_id
+            description: Business key of the distributor, e.g. DIS001.
+          - name: distributor_name
+            description: Trading name of the distributor.
+          - name: region
+            description: Sales region - North, South, East or West.
+          - name: city
+            description: City where the distributor is based.
+          - name: email
+            description: Contact email of the distributor (some arrive blank).
+          - name: is_active
+            description: Y = active, N = inactive. Raw data also contains 'Yes' and 'Active'.
+          - name: loaded_at
+            description: When the row was loaded into the BRONZE table.
+
+      - name: brz_production_batches
+        description: Production batches made in our plants, as received from production_batches.xlsx.
+        columns:
+          - name: batch_id
+            description: Business key of the production batch.
+          - name: plant_id
+            description: Plant that made the batch.
+          - name: sku_id
+            description: Product made in the batch.
+          - name: mfg_date
+            description: Manufacturing date.
+          - name: expiry_date
+            description: Expiry date of the batch.
+          - name: qty_produced
+            description: Units produced in the batch.
+          - name: qty_rejected
+            description: Units rejected by quality control.
+          - name: loaded_at
+            description: When the row was loaded into the BRONZE table.
+
+      - name: brz_inventory
+        description: Stock on hand per warehouse and batch on a snapshot date, as received from inventory.xlsx.
+        columns:
+          - name: warehouse_id
+            description: Warehouse holding the stock.
+          - name: sku_id
+            description: Product in stock.
+          - name: batch_id
+            description: Production batch the stock comes from.
+          - name: snapshot_date
+            description: Date the stock was counted.
+          - name: qty_on_hand
+            description: Units in stock on the snapshot date (must not be negative).
+          - name: loaded_at
+            description: When the row was loaded into the BRONZE table.
+
+      - name: brz_sales_orders
+        description: Sales order lines (one row per order line), as received from sales_orders.xlsx.
+        columns:
+          - name: order_id
+            description: Business key of the sales order.
+          - name: line_no
+            description: Line number within the order.
+          - name: distributor_id
+            description: Distributor who placed the order.
+          - name: sku_id
+            description: Product ordered.
+          - name: order_date
+            description: Date the order was placed.
+          - name: ship_date
+            description: Date the line was shipped; empty while the line is pending.
+          - name: qty
+            description: Units ordered.
+          - name: unit_price
+            description: Selling price of one unit (INR) before discount.
+          - name: discount_pct
+            description: Line discount in percent (0-100).
+          - name: loaded_at
+            description: When the row was loaded into the BRONZE table.

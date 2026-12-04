@@ -1,0 +1,22 @@
+{
+  "fingerprint": "6a1450d02cf7566c8fa54b284e424e250d63785f6e1fb9a9a73a9ff8d923a3ac",
+  "sent_at": "2026-12-03T16:30:13",
+  "pbit_dir": "D:\\vishnu\\dbt-consumer-goods\\powerbi",
+  "files": [
+    {
+      "name": "sales_dashboard.pbit",
+      "size": 34591,
+      "sha256": "e0da07d80550c5b692c94cafc8bb2491a6d8a3d792a6fb8b290c984d493ad2ed"
+    }
+  ],
+  "matched": {
+    "sales_dashboard.pbit": {
+      "DIM_DISTRIBUTOR": "oracle_consumer_goods.ORCL.vishnu_aroha26.DIM_DISTRIBUTOR",
+      "FCT_INVENTORY": "oracle_consumer_goods.ORCL.vishnu_aroha26.FCT_INVENTORY",
+      "FCT_PRODUCTION": "oracle_consumer_goods.ORCL.vishnu_aroha26.FCT_PRODUCTION",
+      "FCT_SALES": "oracle_consumer_goods.ORCL.vishnu_aroha26.FCT_SALES",
+      "DIM_DATE": "oracle_consumer_goods.ORCL.vishnu_aroha26.DIM_DATE",
+      "DIM_PRODUCT": "oracle_consumer_goods.ORCL.vishnu_aroha26.DIM_PRODUCT"
+    }
+  }
+}

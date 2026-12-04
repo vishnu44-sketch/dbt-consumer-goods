@@ -1,0 +1,7 @@
+{
+    "dbt.dbtIntegration": "core",
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/Scripts/python.exe",
+    "python.envFile": "${workspaceFolder}/.env",
+    "dbt.profilesDirOverride": "${workspaceFolder}/dbt_project",
+    "dbt.dbtMajorVersion": "v1"
+}

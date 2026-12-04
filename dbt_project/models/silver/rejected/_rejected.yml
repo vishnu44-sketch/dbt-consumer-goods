@@ -1,0 +1,218 @@
+version: 2
+models:
+- name: slv_products_rejected
+  description: >-
+    Bronze product rows that failed a check and are NOT in slv_products, with every column exactly as it
+    arrived (not repaired) so the business can find and fix it at source, plus the rule(s) it broke.
+    Incremental (merge on reject_key): new rejected rows are inserted, changed ones updated, and rows that are
+    no longer rejected get is_deleted = Y. The current rejected rows are the rows with is_deleted = N.
+  columns:
+  - name: sku_id
+    description: SKU as received (raw).
+  - name: product_name
+    description: Product name as received (raw).
+  - name: category
+    description: Category as received (raw).
+  - name: pack_size
+    description: Pack size as received (raw).
+  - name: mrp
+    description: Maximum retail price as received (raw).
+  - name: shelf_life_days
+    description: Shelf life in days as received (raw).
+  - name: is_active
+    description: Active flag as received (raw, e.g. 'Yes' or 'y').
+  - name: rule_id
+    description: Failed rule ids joined with '; ' - R000 missing sku_id, R007 extra copy of a duplicate SKU.
+  - name: reject_reason
+    description: Plain-English reason for every failed rule, joined with '; '.
+  - name: loaded_at
+    description: When the source row was loaded into BRONZE.
+  - name: rejected_at
+    description: When the row was rejected (first time, or again after it had been fixed).
+  - name: reject_key
+    description: >-
+      Unique key of the rejected row (merge key): cleaned source key ('(blank)' when missing) | rule id(s) |
+      copy number (tells apart several rejected rows with the same key and rules).
+  - name: is_deleted
+    description: >-
+      N = rejected by the latest data. Y = no longer rejected (fixed or removed at source), kept for history.
+      Count only N rows for the current number of rejected rows.
+  - name: inserted_at
+    description: When the row was first written to this table. Never changed by later runs.
+  - name: updated_at
+    description: When the row was last inserted or changed (including a soft delete). Unchanged rows keep their old value.
+
+- name: slv_distributors_rejected
+  description: >-
+    Bronze distributor rows that failed a check and are NOT in slv_distributors, with every column exactly
+    as it arrived (not repaired) so the business can find and fix it at source, plus the rule(s) it broke.
+    Empty when every distributor row is good.
+    Incremental (merge on reject_key): new rejected rows are inserted, changed ones updated, and rows that are
+    no longer rejected get is_deleted = Y. The current rejected rows are the rows with is_deleted = N.
+  columns:
+  - name: distributor_id
+    description: Distributor id as received (raw).
+  - name: distributor_name
+    description: Distributor name as received (raw).
+  - name: region
+    description: Region as received (raw).
+  - name: city
+    description: City as received (raw).
+  - name: email
+    description: Email as received (raw, may be blank or mixed case).
+  - name: is_active
+    description: Active flag as received (raw, e.g. 'Yes' or 'Active').
+  - name: rule_id
+    description: Failed rule ids joined with '; ' - R000 missing distributor_id, R007 extra copy of a duplicate distributor.
+  - name: reject_reason
+    description: Plain-English reason for every failed rule, joined with '; '.
+  - name: loaded_at
+    description: When the source row was loaded into BRONZE.
+  - name: rejected_at
+    description: When the row was rejected (first time, or again after it had been fixed).
+  - name: reject_key
+    description: >-
+      Unique key of the rejected row (merge key): cleaned source key ('(blank)' when missing) | rule id(s) |
+      copy number (tells apart several rejected rows with the same key and rules).
+  - name: is_deleted
+    description: >-
+      N = rejected by the latest data. Y = no longer rejected (fixed or removed at source), kept for history.
+      Count only N rows for the current number of rejected rows.
+  - name: inserted_at
+    description: When the row was first written to this table. Never changed by later runs.
+  - name: updated_at
+    description: When the row was last inserted or changed (including a soft delete). Unchanged rows keep their old value.
+
+- name: slv_production_batches_rejected
+  description: >-
+    Bronze production batch rows that failed a check and are NOT in slv_production_batches, with every
+    column exactly as it arrived (not repaired) so the business can find and fix it at source, plus the
+    rule(s) it broke.
+    Incremental (merge on reject_key): new rejected rows are inserted, changed ones updated, and rows that are
+    no longer rejected get is_deleted = Y. The current rejected rows are the rows with is_deleted = N.
+  columns:
+  - name: batch_id
+    description: Batch id as received (raw).
+  - name: plant_id
+    description: Plant id as received (raw).
+  - name: sku_id
+    description: SKU as received (raw).
+  - name: mfg_date
+    description: Manufacturing date as received (raw).
+  - name: expiry_date
+    description: Expiry date as received (raw).
+  - name: qty_produced
+    description: Units produced as received (raw).
+  - name: qty_rejected
+    description: Units rejected as received (raw).
+  - name: rule_id
+    description: >-
+      Failed rule ids joined with '; ' - R000 missing batch_id, R002 expiry not after mfg date,
+      R005 more rejected than produced, R006 SKU not in slv_products, R007 extra copy of a duplicate batch_id.
+  - name: reject_reason
+    description: Plain-English reason for every failed rule, joined with '; '.
+  - name: loaded_at
+    description: When the source row was loaded into BRONZE.
+  - name: rejected_at
+    description: When the row was rejected (first time, or again after it had been fixed).
+  - name: reject_key
+    description: >-
+      Unique key of the rejected row (merge key): cleaned source key ('(blank)' when missing) | rule id(s) |
+      copy number (tells apart several rejected rows with the same key and rules).
+  - name: is_deleted
+    description: >-
+      N = rejected by the latest data. Y = no longer rejected (fixed or removed at source), kept for history.
+      Count only N rows for the current number of rejected rows.
+  - name: inserted_at
+    description: When the row was first written to this table. Never changed by later runs.
+  - name: updated_at
+    description: When the row was last inserted or changed (including a soft delete). Unchanged rows keep their old value.
+
+- name: slv_inventory_rejected
+  description: >-
+    Bronze inventory rows that break at least one rule, with their ORIGINAL raw values (not trimmed or
+    fixed), the rule id(s) and a readable reason. When a row breaks several rules they are all listed,
+    separated by "; " (e.g. rule_id "R010; R012"). Rules: R000 missing key, R006 unknown SKU, R007 extra
+    copy of a duplicate key, R010 negative stock, R012 batch rejected or unknown.
+    Incremental (merge on reject_key): new rejected rows are inserted, changed ones updated, and rows that are
+    no longer rejected get is_deleted = Y. The current rejected rows are the rows with is_deleted = N.
+  columns:
+  - name: warehouse_id
+    description: Warehouse, as received in bronze.
+  - name: sku_id
+    description: Product, as received in bronze.
+  - name: batch_id
+    description: Production batch, as received in bronze.
+  - name: snapshot_date
+    description: Snapshot date, as received in bronze.
+  - name: qty_on_hand
+    description: Units in stock, as received in bronze.
+  - name: rule_id
+    description: Rule(s) the row breaks, e.g. R010 or "R006; R012".
+  - name: reject_reason
+    description: Readable reason for each broken rule, in the same order as rule_id, separated by "; ".
+  - name: loaded_at
+    description: When the source row was loaded into BRONZE.
+  - name: rejected_at
+    description: When the row was rejected (first time, or again after it had been fixed).
+  - name: reject_key
+    description: >-
+      Unique key of the rejected row (merge key): cleaned source key ('(blank)' for a missing part) |
+      rule id(s) | copy number (tells apart several rejected rows with the same key and rules).
+  - name: is_deleted
+    description: >-
+      N = rejected by the latest data. Y = no longer rejected (fixed or removed at source), kept for history.
+      Count only N rows for the current number of rejected rows.
+  - name: inserted_at
+    description: When the row was first written to this table. Never changed by later runs.
+  - name: updated_at
+    description: When the row was last inserted or changed (including a soft delete). Unchanged rows keep their old value.
+
+- name: slv_sales_orders_rejected
+  description: >-
+    Bronze sales order rows that break at least one rule, with their ORIGINAL raw values (not trimmed or
+    fixed), the rule id(s) and a readable reason. When a row breaks several rules they are all listed,
+    separated by "; " (e.g. rule_id "R001; R004"). Rules: R000 missing key, R001 qty <= 0, R003 shipped
+    before ordered, R004 price above MRP, R006 unknown SKU, R007 extra copy of a duplicate line, R011
+    unknown distributor.
+    Incremental (merge on reject_key): new rejected rows are inserted, changed ones updated, and rows that are
+    no longer rejected get is_deleted = Y. The current rejected rows are the rows with is_deleted = N.
+  columns:
+  - name: order_id
+    description: Sales order, as received in bronze.
+  - name: line_no
+    description: Line number, as received in bronze.
+  - name: distributor_id
+    description: Distributor, as received in bronze.
+  - name: sku_id
+    description: Product, as received in bronze.
+  - name: order_date
+    description: Order date, as received in bronze.
+  - name: ship_date
+    description: Ship date, as received in bronze.
+  - name: qty
+    description: Units ordered, as received in bronze.
+  - name: unit_price
+    description: Unit price, as received in bronze.
+  - name: discount_pct
+    description: Line discount in percent, as received in bronze.
+  - name: rule_id
+    description: Rule(s) the row breaks, e.g. R004 or "R001; R004".
+  - name: reject_reason
+    description: Readable reason for each broken rule, in the same order as rule_id, separated by "; ".
+  - name: loaded_at
+    description: When the source row was loaded into BRONZE.
+  - name: rejected_at
+    description: When the row was rejected (first time, or again after it had been fixed).
+  - name: reject_key
+    description: >-
+      Unique key of the rejected row (merge key): cleaned source key ('(blank)' for a missing part) |
+      rule id(s) | copy number (tells apart several rejected rows with the same key and rules).
+  - name: is_deleted
+    description: >-
+      N = rejected by the latest data. Y = no longer rejected (fixed or removed at source), kept for history.
+      Count only N rows for the current number of rejected rows.
+  - name: inserted_at
+    description: When the row was first written to this table. Never changed by later runs.
+  - name: updated_at
+    description: When the row was last inserted or changed (including a soft delete). Unchanged rows keep their old value.

@@ -1,0 +1,42 @@
+name: consumer_goods
+version: "1.0.0"
+config-version: 2
+profile: consumer_goods
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+clean-targets: ["target", "logs"]
+
+# No anonymous usage statistics to dbt Labs: sending them cost about 2 seconds per dbt command
+# and always ended with an error in logs\dbt.log.
+flags:
+  send_anonymous_usage_stats: false
+
+# Settings used inside the models with {{ var('name') }}.
+# Override any of them for one run without editing SQL, e.g.:
+#   .\run_dbt.ps1 run --vars "{near_expiry_days: 60}"
+vars:
+  active_flag: "Y"              # value meaning "active" in the source data
+  date_start: "2024-01-01"      # first day in DIM_DATE
+  date_end: "2026-12-31"        # last day in DIM_DATE
+  near_expiry_days: 30          # RPT_NEAR_EXPIRY_STOCK: stock expiring within this many days
+  top_n_products: 10            # RPT_TOP_PRODUCTS: how many products to list
+
+models:
+  consumer_goods:
+    # Every model is built as a table: the Oracle user has no CREATE VIEW privilege.
+    +materialized: table
+    silver:
+      # Rule-check helpers (int_*_checked): ephemeral = never stored, only
+      # inlined as a CTE into the clean and rejected silver tables.
+      intermediate:
+        +materialized: ephemeral
+
+data_tests:
+  consumer_goods:
+    # Tests on the raw BRONZE tables only warn: they report the bad rows that
+    # arrived from Excel without stopping the build. Silver removes those rows,
+    # so the silver and gold tests must pass (severity error).
+    bronze:
+      +severity: warn

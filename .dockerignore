@@ -1,0 +1,5 @@
+# The image needs only the docker/ helper files. Everything else (and above all .env)
+# stays out of the build: the project folder is mounted at run time instead.
+*
+!docker/
+!docker/**

@@ -1,0 +1,213 @@
+{
+  "sources": {
+    "brz_distributors": "BRZ_DISTRIBUTORS",
+    "brz_inventory": "BRZ_INVENTORY",
+    "brz_production_batches": "BRZ_PRODUCTION_BATCHES",
+    "brz_products": "BRZ_PRODUCTS",
+    "brz_sales_orders": "BRZ_SALES_ORDERS"
+  },
+  "models": {
+    "dim_date": {
+      "table": "DIM_DATE",
+      "group": "gold",
+      "sources": [],
+      "models": []
+    },
+    "dim_distributor": {
+      "table": "DIM_DISTRIBUTOR",
+      "group": "gold",
+      "sources": [],
+      "models": [
+        "slv_distributors"
+      ]
+    },
+    "dim_product": {
+      "table": "DIM_PRODUCT",
+      "group": "gold",
+      "sources": [],
+      "models": [
+        "slv_products"
+      ]
+    },
+    "fct_inventory": {
+      "table": "FCT_INVENTORY",
+      "group": "gold",
+      "sources": [],
+      "models": [
+        "dim_product",
+        "slv_inventory",
+        "slv_production_batches"
+      ]
+    },
+    "fct_production": {
+      "table": "FCT_PRODUCTION",
+      "group": "gold",
+      "sources": [],
+      "models": [
+        "dim_product",
+        "slv_production_batches"
+      ]
+    },
+    "fct_sales": {
+      "table": "FCT_SALES",
+      "group": "gold",
+      "sources": [],
+      "models": [
+        "dim_distributor",
+        "dim_product",
+        "slv_sales_orders"
+      ]
+    },
+    "rpt_monthly_sales": {
+      "table": "RPT_MONTHLY_SALES",
+      "group": "reports",
+      "sources": [],
+      "models": [
+        "dim_date",
+        "dim_distributor",
+        "dim_product",
+        "fct_sales"
+      ]
+    },
+    "rpt_near_expiry_stock": {
+      "table": "RPT_NEAR_EXPIRY_STOCK",
+      "group": "reports",
+      "sources": [],
+      "models": [
+        "dim_product",
+        "fct_inventory"
+      ]
+    },
+    "rpt_pipeline_summary": {
+      "table": "RPT_PIPELINE_SUMMARY",
+      "group": "reports",
+      "sources": [],
+      "models": [
+        "rpt_monthly_sales",
+        "rpt_near_expiry_stock",
+        "rpt_production_yield",
+        "rpt_top_products",
+        "slv_distributors_rejected",
+        "slv_inventory_rejected",
+        "slv_production_batches_rejected",
+        "slv_products_rejected",
+        "slv_sales_orders_rejected"
+      ]
+    },
+    "rpt_production_yield": {
+      "table": "RPT_PRODUCTION_YIELD",
+      "group": "reports",
+      "sources": [],
+      "models": [
+        "dim_date",
+        "dim_product",
+        "fct_production"
+      ]
+    },
+    "rpt_top_products": {
+      "table": "RPT_TOP_PRODUCTS",
+      "group": "reports",
+      "sources": [],
+      "models": [
+        "dim_product",
+        "fct_sales"
+      ]
+    },
+    "slv_distributors": {
+      "table": "SLV_DISTRIBUTORS",
+      "group": "silver",
+      "sources": [
+        "brz_distributors"
+      ],
+      "models": []
+    },
+    "slv_distributors_rejected": {
+      "table": "SLV_DISTRIBUTORS_REJECTED",
+      "group": "silver",
+      "sources": [
+        "brz_distributors"
+      ],
+      "models": []
+    },
+    "slv_inventory": {
+      "table": "SLV_INVENTORY",
+      "group": "silver",
+      "sources": [
+        "brz_inventory"
+      ],
+      "models": [
+        "slv_production_batches",
+        "slv_products"
+      ]
+    },
+    "slv_inventory_rejected": {
+      "table": "SLV_INVENTORY_REJECTED",
+      "group": "silver",
+      "sources": [
+        "brz_inventory"
+      ],
+      "models": [
+        "slv_production_batches",
+        "slv_products"
+      ]
+    },
+    "slv_production_batches": {
+      "table": "SLV_PRODUCTION_BATCHES",
+      "group": "silver",
+      "sources": [
+        "brz_production_batches"
+      ],
+      "models": [
+        "slv_products"
+      ]
+    },
+    "slv_production_batches_rejected": {
+      "table": "SLV_PRODUCTION_BATCHES_REJECTED",
+      "group": "silver",
+      "sources": [
+        "brz_production_batches"
+      ],
+      "models": [
+        "slv_products"
+      ]
+    },
+    "slv_products": {
+      "table": "SLV_PRODUCTS",
+      "group": "silver",
+      "sources": [
+        "brz_products"
+      ],
+      "models": []
+    },
+    "slv_products_rejected": {
+      "table": "SLV_PRODUCTS_REJECTED",
+      "group": "silver",
+      "sources": [
+        "brz_products"
+      ],
+      "models": []
+    },
+    "slv_sales_orders": {
+      "table": "SLV_SALES_ORDERS",
+      "group": "silver",
+      "sources": [
+        "brz_sales_orders"
+      ],
+      "models": [
+        "slv_distributors",
+        "slv_products"
+      ]
+    },
+    "slv_sales_orders_rejected": {
+      "table": "SLV_SALES_ORDERS_REJECTED",
+      "group": "silver",
+      "sources": [
+        "brz_sales_orders"
+      ],
+      "models": [
+        "slv_distributors",
+        "slv_products"
+      ]
+    }
+  }
+}

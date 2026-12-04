@@ -1,0 +1,47 @@
+# OpenMetadata ingestion: read table names, columns and types from Oracle.
+# Values like ${ORACLE_PASSWORD} are filled from environment variables when
+# the workflow runs (see run_ingestion.ps1) - no password is stored here.
+source:
+  type: oracle
+  serviceName: oracle_consumer_goods
+  serviceConnection:
+    config:
+      type: Oracle
+      username: ${ORACLE_USER}
+      password: ${ORACLE_PASSWORD}
+      hostPort: ${ORACLE_HOST}:${ORACLE_PORT}
+      oracleConnectionType:
+        oracleServiceName: ${ORACLE_SERVICE}
+      # Must match the database name dbt writes in manifest.json, so dbt
+      # results can be attached to these tables later.
+      databaseName: ORCL
+      # The Oracle user cannot read DBA_* views; use ALL_* views instead.
+      useDBATable: false
+  sourceConfig:
+    config:
+      type: DatabaseMetadata
+      schemaFilterPattern:
+        includes:
+          - "(?i)^vishnu_aroha26$"
+      # Only this project's tables (exact names). The schema also holds old
+      # tables of other projects - they are left out.
+      # CG_TABLE_FILTER is built by run_ingestion.ps1 from dbt's manifest.json
+      # (om_tools.py filter), so new dbt models are included automatically.
+      tableFilterPattern:
+        includes:
+          - "${CG_TABLE_FILTER}"
+      # Tables no longer matched by the filter are removed from OpenMetadata
+      # (only from its catalogue - nothing is changed in Oracle).
+      markDeletedTables: true
+      includeViews: false
+      includeStoredProcedures: false
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  loggerLevel: INFO
+  openMetadataServerConfig:
+    hostPort: http://openmetadata-server:8585/api
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OM_JWT_TOKEN}

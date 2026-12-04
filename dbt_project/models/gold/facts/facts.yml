@@ -1,0 +1,121 @@
+version: 2
+
+models:
+  - name: fct_sales
+    description: >
+      One row per sales order line, shipped and pending (ship_date NULL).
+      Built from slv_sales_orders; only lines whose product and distributor
+      exist in the dims are kept. Category and region are not stored here -
+      join dim_product and dim_distributor.
+      Incremental (merge on order_id + line_no): only new, changed or deleted lines are written; deleted lines stay with is_deleted = Y.
+    columns:
+      - name: order_id
+        description: Sales order number, e.g. SO000101.
+      - name: line_no
+        description: Line number within the order. order_id + line_no is the key.
+      - name: distributor_id
+        description: Distributor who placed the order.
+      - name: sku_id
+        description: Product sold.
+      - name: order_date
+        description: Date the order was placed.
+      - name: order_date_key
+        description: order_date as YYYYMMDD; joins to dim_date.date_key.
+      - name: ship_date
+        description: Date the line shipped. NULL = not shipped yet (pending).
+      - name: days_to_ship
+        description: Days between order_date and ship_date. NULL while pending.
+      - name: is_shipped
+        description: Y if the line has shipped (ship_date filled), N if pending.
+      - name: qty
+        description: Units ordered.
+      - name: unit_price
+        description: Selling price per unit on the order (INR).
+      - name: discount_pct
+        description: Line discount in percent (0-100).
+      - name: gross_amount
+        description: qty x unit_price, before discount (INR).
+      - name: net_amount
+        description: Revenue after the line discount (INR), from the net_amount macro.
+      - name: is_deleted
+        description: >
+          N = current row (still in the latest silver data). Y = soft-deleted -
+          its silver row was deleted or disappeared (for facts also when its
+          product or distributor is deleted). Kept for history; reports ignore it.
+      - name: inserted_at
+        description: When the row was first written to this table. Never changed by later runs.
+      - name: updated_at
+        description: When the row was last inserted or changed (including a soft delete). Unchanged rows keep their old value.
+
+  - name: fct_production
+    description: >
+      One row per production batch, built from slv_production_batches, with
+      good quantity, rejection % and yield %.
+      Incremental (merge on batch_id): only new, changed or deleted batches are written; deleted batches stay with is_deleted = Y.
+    columns:
+      - name: batch_id
+        description: Business key of the batch, e.g. BAT00001.
+      - name: plant_id
+        description: Plant that made the batch (PL01-PL04).
+      - name: sku_id
+        description: Product made.
+      - name: mfg_date
+        description: Manufacturing date.
+      - name: mfg_date_key
+        description: mfg_date as YYYYMMDD; joins to dim_date.date_key.
+      - name: expiry_date
+        description: Date the batch expires.
+      - name: qty_produced
+        description: Units produced in the batch.
+      - name: qty_rejected
+        description: Units rejected by quality control.
+      - name: qty_good
+        description: qty_produced - qty_rejected.
+      - name: rejection_pct
+        description: qty_rejected as a percentage of qty_produced (1 decimal).
+      - name: yield_pct
+        description: qty_good as a percentage of qty_produced (1 decimal).
+      - name: is_deleted
+        description: >
+          N = current row (still in the latest silver data). Y = soft-deleted -
+          its silver row was deleted or disappeared (for facts also when its
+          product or distributor is deleted). Kept for history; reports ignore it.
+      - name: inserted_at
+        description: When the row was first written to this table. Never changed by later runs.
+      - name: updated_at
+        description: When the row was last inserted or changed (including a soft delete). Unchanged rows keep their old value.
+
+  - name: fct_inventory
+    description: >
+      Stock snapshot. One row per warehouse + SKU + batch + snapshot date,
+      built from slv_inventory. Expiry comes from the production batch and
+      stock is valued at the product's MRP.
+      Incremental (merge on warehouse_id + batch_id + snapshot_date): only new, changed or deleted rows are written; deleted rows stay with is_deleted = Y.
+    columns:
+      - name: warehouse_id
+        description: Warehouse holding the stock (WH01-WH05).
+      - name: sku_id
+        description: Product in stock.
+      - name: batch_id
+        description: Production batch of the stock.
+      - name: snapshot_date
+        description: Date the stock was counted.
+      - name: snapshot_date_key
+        description: snapshot_date as YYYYMMDD; joins to dim_date.date_key.
+      - name: qty_on_hand
+        description: Units in stock on the snapshot date.
+      - name: expiry_date
+        description: Expiry date of the batch (from fct_production / slv_production_batches). NULL if the batch is unknown or soft-deleted in silver.
+      - name: days_to_expiry
+        description: expiry_date - snapshot_date in days. Negative = already expired.
+      - name: stock_value
+        description: qty_on_hand x product MRP (INR).
+      - name: is_deleted
+        description: >
+          N = current row (still in the latest silver data). Y = soft-deleted -
+          its silver row was deleted or disappeared (for facts also when its
+          product or distributor is deleted). Kept for history; reports ignore it.
+      - name: inserted_at
+        description: When the row was first written to this table. Never changed by later runs.
+      - name: updated_at
+        description: When the row was last inserted or changed (including a soft delete). Unchanged rows keep their old value.

@@ -1,0 +1,57 @@
+# OpenMetadata ingestion: read the Power BI reports, dashboards and data models
+# from Power BI ONLINE (app.powerbi.com) into the OpenMetadata service
+# powerbi_consumer_goods, and use the .pbit file to draw the lineage from the
+# Oracle tables (FCT_SALES, DIM_PRODUCT, ...) to the report.
+#
+# Run it like the dbt and Airflow ones:
+#   .\run_ingestion.ps1 powerbi_metadata.yml
+#
+# BEFORE IT CAN WORK - three real values from the Azure app (Microsoft Entra ID).
+# Add these three lines to D:\vishnu\dbt-consumer-goods\.env (never write them here):
+#   POWERBI_CLIENT_ID=...
+#   POWERBI_CLIENT_SECRET=...
+#   POWERBI_TENANT_ID=...
+# Without them the run fails with "Invalid tenant or authority".
+#
+# The .pbit file must be INSIDE the container openmetadata_ingestion:
+#   docker cp "C:\Users\Admin\Downloads\sales_dashboard.pbit" openmetadata_ingestion:/tmp/pbit/sales_dashboard.pbit
+source:
+  type: powerbi
+  serviceName: powerbi_consumer_goods
+  serviceConnection:
+    config:
+      type: PowerBI
+      hostPort: https://app.powerbi.com
+      authorityURI: https://login.microsoftonline.com/
+      clientId: ${POWERBI_CLIENT_ID}
+      clientSecret: ${POWERBI_CLIENT_SECRET}
+      tenantId: ${POWERBI_TENANT_ID}
+      scope:
+        - https://analysis.windows.net/powerbi/api/.default
+      pagination_entity_per_page: 100
+      # true = read through the Power BI admin APIs (all workspaces, lineage from the scan result)
+      useAdminApis: true
+      displayTableNameFromSource: false
+      # The .pbit files (paths inside the container, not Windows paths)
+      pbitFilesSource:
+        pbitFileConfigType: local
+        path: /tmp/pbit
+        pbitFilesExtractDir: /tmp/pbit_extracted
+  sourceConfig:
+    config:
+      type: DashboardMetadata
+      includeDataModels: true
+      # The Oracle service whose tables the reports read - needed for the lineage arrows.
+      lineageInformation:
+        dbServiceNames:
+          - oracle_consumer_goods
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  loggerLevel: INFO
+  openMetadataServerConfig:
+    hostPort: http://openmetadata-server:8585/api
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OM_JWT_TOKEN}

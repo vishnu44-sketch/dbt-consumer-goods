@@ -1,0 +1,62 @@
+version: 2
+
+macros:
+  - name: clean_text
+    description: Trims spaces; text that is empty after trimming becomes NULL.
+    arguments:
+      - name: column
+        type: string
+        description: Column (or SQL expression) to clean.
+
+  - name: clean_email
+    description: Standard email format - no surrounding spaces, lower case.
+    arguments:
+      - name: column
+        type: string
+        description: Email column.
+
+  - name: yes_no
+    description: Turns a condition into a 'Y' / 'N' flag (Oracle 19c has no BOOLEAN column type).
+    arguments:
+      - name: condition
+        type: string
+        description: SQL condition, e.g. "quantity_on_hand < reorder_level".
+
+  - name: pct
+    description: Percentage numerator / denominator, rounded; NULL instead of an error when the denominator is 0.
+    arguments:
+      - name: numerator
+        type: string
+        description: SQL expression on top of the fraction.
+      - name: denominator
+        type: string
+        description: SQL expression below the fraction.
+      - name: decimals
+        type: integer
+        description: Decimal places to round to (default 1).
+
+  - name: net_amount
+    description: Revenue business rule - quantity x unit price, less the line discount in percent, rounded to 2 decimals.
+    arguments:
+      - name: quantity
+        type: string
+        description: Quantity column.
+      - name: unit_price
+        type: string
+        description: Unit price column.
+      - name: discount_pct
+        type: string
+        description: Discount percentage column (0-100).
+
+  - name: deduplicate
+    description: Keeps one row per key (the most recently loaded). Use as the body of a CTE.
+    arguments:
+      - name: relation
+        type: relation
+        description: Table to deduplicate, e.g. source('stg', 'stg_customers').
+      - name: key
+        type: string
+        description: Column(s) that identify a row.
+      - name: order_by
+        type: string
+        description: Which copy to keep - first row in this order wins (default "loaded_at desc").

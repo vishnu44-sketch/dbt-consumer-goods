@@ -1,0 +1,99 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: >
+      Calendar dimension. One row per day from var('date_start') to
+      var('date_end'). Facts join to it on their *_date_key columns.
+      Names are always in English and weeks start on Monday, whatever the
+      database session's language settings are.
+      Incremental (merge on date_key): each run only inserts the days that are not in the table yet; existing days are never changed or removed.
+    columns:
+      - name: date_key
+        description: Surrogate key of the day as a number in YYYYMMDD form, e.g. 20250131.
+      - name: calendar_date
+        description: The calendar day (Oracle DATE, no time part).
+      - name: day_of_month
+        description: Day number within the month (1-31).
+      - name: day_name
+        description: English day name, e.g. Monday.
+      - name: day_of_week
+        description: Day number within the week, 1 = Monday ... 7 = Sunday (ISO).
+      - name: week_of_year
+        description: ISO week number (1-53).
+      - name: month_num
+        description: Month number (1-12).
+      - name: month_name
+        description: English month name, e.g. January.
+      - name: year_month
+        description: Year and month as text, e.g. 2025-01. Used to group reports by month.
+      - name: quarter
+        description: Calendar quarter, Q1 to Q4.
+      - name: year_num
+        description: Calendar year, e.g. 2025.
+      - name: is_weekend
+        description: Y for Saturday and Sunday, N for weekdays.
+      - name: is_deleted
+        description: Always N - a day is never removed (same column as the other incremental tables).
+      - name: inserted_at
+        description: When the day was written to this table. Never changed by later runs.
+      - name: updated_at
+        description: When the day was written to this table (days are never updated).
+
+  - name: dim_product
+    description: >
+      Product (SKU) master. One row per SKU, built from slv_products.
+      Incremental (merge on sku_id): each run inserts new SKUs, updates changed ones and soft-deletes (is_deleted = Y) SKUs gone from silver.
+    columns:
+      - name: sku_id
+        description: Business key of the product, e.g. SKU001.
+      - name: product_name
+        description: Product name, e.g. Neem Fresh Bath Soap.
+      - name: category
+        description: Personal Care, Home Care or Food & Beverages.
+      - name: pack_size
+        description: Pack size as printed on the pack, e.g. 100 g.
+      - name: mrp
+        description: Maximum retail price of one unit (INR). Used to value stock.
+      - name: shelf_life_days
+        description: Shelf life from the manufacturing date, in days.
+      - name: is_active
+        description: Y = product is on sale, N = discontinued.
+      - name: is_deleted
+        description: >
+          N = current row (still in the latest silver data). Y = soft-deleted -
+          its silver row was deleted or disappeared (for facts also when its
+          product or distributor is deleted). Kept for history; reports ignore it.
+      - name: inserted_at
+        description: When the row was first written to this table. Never changed by later runs.
+      - name: updated_at
+        description: When the row was last inserted or changed (including a soft delete). Unchanged rows keep their old value.
+
+  - name: dim_distributor
+    description: >
+      Distributor master. One row per distributor, built from slv_distributors.
+      Incremental (merge on distributor_id): each run inserts new distributors, updates changed ones and soft-deletes (is_deleted = Y) distributors gone from silver.
+    columns:
+      - name: distributor_id
+        description: Business key of the distributor, e.g. DIS001.
+      - name: distributor_name
+        description: Trading name of the distributor.
+      - name: region
+        description: Sales region - North, South, East or West.
+      - name: city
+        description: City where the distributor is based.
+      - name: email
+        description: Contact email in lower case. Can be empty - see has_email.
+      - name: has_email
+        description: Y if an email is on file, N if it is missing.
+      - name: is_active
+        description: Y = active distributor, N = inactive.
+      - name: is_deleted
+        description: >
+          N = current row (still in the latest silver data). Y = soft-deleted -
+          its silver row was deleted or disappeared (for facts also when its
+          product or distributor is deleted). Kept for history; reports ignore it.
+      - name: inserted_at
+        description: When the row was first written to this table. Never changed by later runs.
+      - name: updated_at
+        description: When the row was last inserted or changed (including a soft delete). Unchanged rows keep their old value.

@@ -1,0 +1,31 @@
+# OpenMetadata ingestion: read dbt's output files and attach them to the
+# Oracle tables already in OpenMetadata (service oracle_consumer_goods):
+#   manifest.json    -> models, descriptions, tests (rules), lineage
+#   catalog.json     -> column data types
+#   run_results.json -> pass / fail result of every dbt test
+# push_to_openmetadata.ps1 copies the files to /tmp/dbt_cg in the container.
+source:
+  type: dbt
+  serviceName: oracle_consumer_goods
+  sourceConfig:
+    config:
+      type: DBT
+      dbtConfigSource:
+        dbtConfigType: local
+        dbtManifestFilePath: /tmp/dbt_cg/manifest.json
+        dbtCatalogFilePath: /tmp/dbt_cg/catalog.json
+        dbtRunResultsFilePath: /tmp/dbt_cg/run_results.json
+      # Use dbt's descriptions in OpenMetadata.
+      dbtUpdateDescriptions: true
+      includeTags: true
+      dbtClassificationName: dbtTags
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  loggerLevel: INFO
+  openMetadataServerConfig:
+    hostPort: http://openmetadata-server:8585/api
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OM_JWT_TOKEN}

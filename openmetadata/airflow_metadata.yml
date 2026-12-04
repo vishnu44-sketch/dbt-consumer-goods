@@ -1,0 +1,40 @@
+# OpenMetadata ingestion: read the Airflow flow "consumer_goods_pipeline"
+# (its steps and the result of its last runs) from the Airflow in Docker
+# (api-server cg_airflow_apiserver:8080 on the network openmetadata_app_net)
+# into the OpenMetadata service airflow_consumer_goods.
+# Other flows in that Airflow (for example NOP) are left out.
+# Run by the Airflow flow itself (airflow/send_run_to_openmetadata.sh):
+#   run_ingestion.py airflow_metadata.yml
+# AIRFLOW_USER / AIRFLOW_PASSWORD are passed as environment variables only.
+source:
+  type: airflow
+  serviceName: airflow_consumer_goods
+  serviceConnection:
+    config:
+      type: Airflow
+      hostPort: http://cg_airflow_apiserver:8080
+      numberOfStatus: 10
+      connection:
+        type: RestAPI
+        apiVersion: auto
+        verifySSL: false
+        authConfig:
+          username: ${AIRFLOW_USER}
+          password: ${AIRFLOW_PASSWORD}
+  sourceConfig:
+    config:
+      type: PipelineMetadata
+      includeLineage: true
+      pipelineFilterPattern:
+        includes:
+          - ^consumer_goods_pipeline$
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  loggerLevel: INFO
+  openMetadataServerConfig:
+    hostPort: http://openmetadata-server:8585/api
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OM_JWT_TOKEN}
