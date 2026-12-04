@@ -158,7 +158,7 @@ def main(args):
                 if push_skipped:
                     push_result = "skipped (OpenMetadata is not running)"
                 elif push_code == 0:
-                    push_result = "sent - see http://localhost:8585"
+                    push_result = "sent - see http://localhost:8591"
         except Exception as e:
             say(f"Could not send to OpenMetadata: {e}")
         say()

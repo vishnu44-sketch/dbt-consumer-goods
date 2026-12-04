@@ -12,7 +12,7 @@ cd D:\vishnu\openmetadata
 docker compose up -d
 ```
 
-Wait a few minutes until http://localhost:8585 opens in the browser.
+Wait a few minutes until http://localhost:8591 opens in the browser.
 
 To stop it again (frees memory): `docker compose stop` in the same folder.
 
@@ -50,7 +50,7 @@ What it does:
 
 ## 3. Where to look in OpenMetadata
 
-Open http://localhost:8585 and sign in.
+Open http://localhost:8591 and sign in.
 
 - **Tables**: Explore -> Databases -> `oracle_consumer_goods` -> `ORCL` -> `vishnu_aroha26`
 - **Test results of one table**: open the table (for example `SLV_SALES_ORDERS`) -> tab **Data Observability** -> **Data Quality** (in older versions the tab is called *Profiler & Data Quality* / *Tests*)

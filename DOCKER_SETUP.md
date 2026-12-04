@@ -90,7 +90,7 @@ It shows `{"admin": "..."}`. Log in with user `admin` and that password.
    cd D:\vishnu\openmetadata
    docker compose up -d
    ```
-   Open http://localhost:8585 to check.
+   Open http://localhost:8591 to check.
 7. Start Airflow (the first time builds the image, about 10 minutes):
    ```powershell
    cd D:\vishnu\dbt-consumer-goods-docker

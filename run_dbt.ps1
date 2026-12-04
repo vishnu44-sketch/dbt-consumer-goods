@@ -100,7 +100,7 @@ if ($withPush -and $newResults) {
             }
             $pushCode = $LASTEXITCODE
             if ($pushSkipped) { $pushResult = "skipped (OpenMetadata is not running)" }
-            elseif ($pushCode -eq 0) { $pushResult = "sent - see http://localhost:8585" }
+            elseif ($pushCode -eq 0) { $pushResult = "sent - see http://localhost:8591" }
         }
     }
     catch { Write-Host "Could not send to OpenMetadata: $($_.Exception.Message)" }

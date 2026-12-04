@@ -7,7 +7,7 @@
 
 Nothing is changed in OpenMetadata. The ingestion-bot token is taken from the OM_JWT_TOKEN variable,
 else read from the file OM_ENV_FILE (default D:\\vishnu\\openmetadata\\.env); it is never printed.
-OpenMetadata address: OM_URL (default http://localhost:8585; in Docker http://openmetadata_server:8585).
+OpenMetadata address: OM_URL (default http://localhost:8591; in Docker http://openmetadata_server:8585).
 """
 
 import json
@@ -21,7 +21,7 @@ from collections import Counter
 from pathlib import Path
 
 SERVICE = "oracle_consumer_goods"
-OM = os.getenv("OM_URL", "http://localhost:8585").rstrip("/") + "/api/v1"
+OM = os.getenv("OM_URL", "http://localhost:8591").rstrip("/") + "/api/v1"
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = ROOT / "dbt_project" / "target"
 OM_ENV = Path(os.getenv("OM_ENV_FILE", r"D:\vishnu\openmetadata\.env"))
@@ -156,7 +156,7 @@ def cmd_rules():
             print("              Run .\\run_dbt.ps1 test (or .\\run_demo.ps1) and push again.")
     else:
         print("  none yet - run the demo (dbt test) and push again.")
-    print(f"\n(+ {len(cases) - len(rules)} other dbt tests - open a table at http://localhost:8585 -> Data Observability tab)")
+    print(f"\n(+ {len(cases) - len(rules)} other dbt tests - open a table at http://localhost:8591 -> Data Observability tab)")
 
 
 def cmd_check():

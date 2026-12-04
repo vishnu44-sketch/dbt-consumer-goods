@@ -95,7 +95,7 @@ The bronze rules have the same header with `layer: bronze`, read `{{ source('bro
 have `severity` warn (so does a rule added in the upload app on a Bronze table).
 Run only the business rules: `.\run_dbt.ps1 test --select tag:business_rule`
 
-**Add a rule in OpenMetadata:** open the table at http://localhost:8585 -> **Data Observability** -> **Add** ->
+**Add a rule in OpenMetadata:** open the table at http://localhost:8591 -> **Data Observability** -> **Add** ->
 **Test Case**. Supported types: *Column Values To Be Not Null*, *To Be Unique*, *To Be Between* (Min / Max),
 *To Be In Set* (Allowed Values) and *Custom SQL Query* (one `SELECT` that returns the bad rows, Strategy `ROWS`).
 The next `.\run_dbt.ps1 test` (or `.\run_demo.ps1`) writes it as a rule file here (`R014_...`, `created_by: openmetadata`),

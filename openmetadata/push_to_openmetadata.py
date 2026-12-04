@@ -12,7 +12,7 @@ After a change in the dbt models or descriptions run it once with --full.
 
 When OpenMetadata (or Docker) is not running, it prints
 "OpenMetadata is not running - skipped" and ends without an error.
-OpenMetadata address: OM_URL (default http://localhost:8585).
+OpenMetadata address: OM_URL (default http://localhost:8591).
 """
 
 import os
@@ -27,7 +27,7 @@ ROOT = HERE.parent
 TARGET = ROOT / "dbt_project" / "target"
 TOOLS = HERE / "om_tools.py"
 PYTHON = sys.executable
-OM_URL = os.getenv("OM_URL", "http://localhost:8585").rstrip("/")
+OM_URL = os.getenv("OM_URL", "http://localhost:8591").rstrip("/")
 CONTAINER = "openmetadata_ingestion"
 
 
@@ -171,7 +171,7 @@ def main(args):
     if py(TOOLS, "rules") != 0:
         sys.exit(1)
     say()
-    say("Done. Open http://localhost:8585 -> Explore -> service oracle_consumer_goods -> a table -> Data Observability.")
+    say("Done. Open http://localhost:8591 -> Explore -> service oracle_consumer_goods -> a table -> Data Observability.")
     sys.exit(0)
 
 

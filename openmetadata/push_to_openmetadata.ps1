@@ -31,10 +31,10 @@ function Skip-Run([string]$why) {
 # --- Is OpenMetadata there? -------------------------------------------------
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { Skip-Run "Docker is not installed" }
 try {
-    $resp = Invoke-WebRequest -Uri "http://localhost:8585/api/v1/system/version" -UseBasicParsing -TimeoutSec 8
-    if ($resp.StatusCode -ne 200) { Skip-Run "http://localhost:8585 answered $($resp.StatusCode)" }
+    $resp = Invoke-WebRequest -Uri "http://localhost:8591/api/v1/system/version" -UseBasicParsing -TimeoutSec 8
+    if ($resp.StatusCode -ne 200) { Skip-Run "http://localhost:8591 answered $($resp.StatusCode)" }
 }
-catch { Skip-Run "http://localhost:8585 does not answer" }
+catch { Skip-Run "http://localhost:8591 does not answer" }
 $running = ""
 try { $running = (docker inspect -f "{{.State.Running}}" openmetadata_ingestion 2>$null | Select-Object -First 1) } catch { $running = "" }
 if ("$running".Trim() -ne "true") { Skip-Run "the container openmetadata_ingestion is not running" }
@@ -118,5 +118,5 @@ Write-Host "3/3  Business rule results as OpenMetadata shows them"
 & $python $tools rules
 if ($LASTEXITCODE -ne 0) { exit 1 }
 Write-Host ""
-Write-Host "Done. Open http://localhost:8585 -> Explore -> service oracle_consumer_goods -> a table -> Data Observability."
+Write-Host "Done. Open http://localhost:8591 -> Explore -> service oracle_consumer_goods -> a table -> Data Observability."
 exit 0

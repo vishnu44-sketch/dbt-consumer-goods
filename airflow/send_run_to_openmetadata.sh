@@ -8,12 +8,12 @@
 #
 # Docker (CG_PYTHON set): password file AIRFLOW_PASSWORDS_FILE, OpenMetadata at OM_URL,
 #   the ingestion runs with openmetadata/run_ingestion.py.
-# WSL (CG_PYTHON not set): password file in $AIRFLOW_HOME, OpenMetadata at http://localhost:8585,
+# WSL (CG_PYTHON not set): password file in $AIRFLOW_HOME, OpenMetadata at http://localhost:8591,
 #   the ingestion runs with the Windows script openmetadata/run_ingestion.ps1 (WSLENV).
 
 AIRFLOW_HOME="${AIRFLOW_HOME:-$HOME/airflow}"
 PASSWORDS="${AIRFLOW_PASSWORDS_FILE:-$AIRFLOW_HOME/simple_auth_manager_passwords.json.generated}"
-OM_BASE="${OM_URL:-http://localhost:8585}"
+OM_BASE="${OM_URL:-http://localhost:8591}"
 export AIRFLOW_USER="${CG_AIRFLOW_USER:-admin}"
 
 if [ ! -f "$PASSWORDS" ]; then
