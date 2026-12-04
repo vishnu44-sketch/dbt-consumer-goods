@@ -62,12 +62,14 @@ services:
     image: postgres:16-alpine
     container_name: cg_airflow_postgres
     environment:
-      # Only Airflow's own bookkeeping tables. Not published to Windows (no ports:).
+      # Only Airflow's own bookkeeping tables.
       POSTGRES_USER: airflow
       POSTGRES_PASSWORD: airflow
       POSTGRES_DB: airflow
       TZ: Asia/Kolkata
     command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=60"]
+    ports:
+      - "127.0.0.1:8097:5432"   # Postgres on this PC only, port 8097
     volumes:
       - cg-airflow-postgres:/var/lib/postgresql/data
     healthcheck:
@@ -90,7 +92,7 @@ services:
     container_name: cg_airflow_apiserver
     command: api-server
     ports:
-      - "8081:8080"
+      - "8095:8080"      # Airflow web page: http://localhost:8095
     healthcheck:
       test: ["CMD", "curl", "--fail", "-s", "-o", "/dev/null", "http://localhost:8080/api/v2/monitor/health"]
       interval: 30s

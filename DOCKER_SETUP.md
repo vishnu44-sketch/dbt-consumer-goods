@@ -1,6 +1,6 @@
 # Run the Airflow pipeline in Docker
 
-Airflow 3.3.2 runs in Docker Desktop (Windows). Open Airflow at **http://localhost:8081**, user **admin**.
+Airflow 3.3.2 runs in Docker Desktop (Windows). Open Airflow at **http://localhost:8095**, user **admin**.
 
 What runs (compose project `cg_airflow`):
 
@@ -8,7 +8,7 @@ What runs (compose project `cg_airflow`):
 |---|---|
 | cg_airflow_postgres | Airflow's own tables (not your Oracle data) |
 | cg_airflow_init | first-time setup, then it stops (that is normal) |
-| cg_airflow_apiserver | web page + REST API (port 8081) |
+| cg_airflow_apiserver | web page + REST API (port 8095) |
 | cg_airflow_scheduler | starts the tasks |
 | cg_airflow_dag_processor | reads the DAG file |
 | cg_airflow_triggerer | waits for deferred tasks |
@@ -97,7 +97,7 @@ It shows `{"admin": "..."}`. Log in with user `admin` and that password.
    docker compose up -d --build
    docker compose ps
    ```
-8. Read the admin password (section 4), open http://localhost:8081, log in as `admin`.
+8. Read the admin password (section 4), open http://localhost:8095, log in as `admin`.
 9. Click **Consumer Goods Pipeline** -> **Trigger**. All boxes should turn green.
 
 If the office PC cannot reach Oracle, the box "Check the Oracle connection" turns red: ask IT to open port 1521 to the AWS server.
