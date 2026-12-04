@@ -24,3 +24,7 @@ upload_app/frontend/.env.local
 upload_app/backend/staging/*
 !upload_app/backend/staging/.gitkeep
 .pytest_cache/
+
+# OpenMetadata in Docker: its database files and its token
+openmetadata_docker/docker-volume/
+openmetadata_docker/.env

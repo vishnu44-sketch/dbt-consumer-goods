@@ -38,13 +38,12 @@ x-airflow-common: &airflow-common
     OM_URL: http://openmetadata_server:8585
     AIRFLOW_API_URL: http://cg_airflow_apiserver:8080
     AIRFLOW_PASSWORDS_FILE: /opt/airflow/shared/simple_auth_manager_passwords.json.generated
-    OM_ENV_FILE: /opt/openmetadata.env                 # holds OM_JWT_TOKEN (read by openmetadata/om_tools.py)
+    OM_ENV_FILE: /opt/project/openmetadata_docker/.env   # holds OM_JWT_TOKEN (made by openmetadata_docker/get_token.py)
   volumes:
     - .:/opt/project                                   # the project folder, read-write
     - ./logs/airflow:/opt/airflow/logs                 # Airflow task logs, visible in Windows
     - cg-airflow-shared:/opt/airflow/shared            # secrets + admin password file
     - /var/run/docker.sock:/var/run/docker.sock        # docker exec / cp into openmetadata_ingestion
-    - ../openmetadata/.env:/opt/openmetadata.env:ro    # OpenMetadata token file (folder next to this one)
   # The airflow user (uid 50000) is in group 0 (root). On Docker Desktop the socket is
   # root:root, mode 660, so group 0 can use it. group_add keeps that explicit.
   group_add:
