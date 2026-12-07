@@ -16,6 +16,10 @@ Supported test types of service oracle_consumer_goods:
                                                            Strategy ROWS, Threshold 0)
 and the project's own test definitions of the Test Library (names cg..., see CG_RULES below:
 not blank, positive, e-mail, pattern, Y/N flag, row count, exists in table, price <= MRP, ...).
+A NEW test definition made in the tool (Test Library -> Add Test Definition) works too, with no code:
+its field "SQL Query" holds one SELECT that returns the BAD rows, with the placeholders
+{{ table_name }}, {{ column_name }} and {{ parameter name }}. They are filled in from the test case and
+the result is checked like a Custom SQL Query (see library_sql below).
 Everything else stays in OpenMetadata untouched and is reported in one line.
 Table / column parameters must be plain names of this dbt project's tables, numbers must be
 numbers; anything else is refused with one line (no rule file). On SILVER / GOLD tables with an
@@ -239,6 +243,39 @@ def custom_sql(sql, table, schema, tables, rules):
         raise Skip(f"the SQL query must read {table['name']} (the table the test was added on)")
     lines = [line.rstrip() for line in "".join(t[1] for t in tokens).split("\n")]
     return "\n".join(line for line in lines if line.strip())
+
+
+# --- test definitions made in the tool (Test Library -> Add Test Definition, field "SQL Query") ----
+# The SQL is written there: one SELECT of the BAD rows with {{ table_name }}, {{ column_name }} and
+# {{ parameter name }} (one or two curly brackets). The filled-in text then goes through custom_sql().
+PLACEHOLDER = re.compile(r"\{\{?\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}?")
+TABLE_WORDS, COLUMN_WORDS = ("table", "table_name"), ("column", "column_name")
+NOT_IN_A_VALUE = re.compile(r"['\"{}\x00-\x1f]")
+
+
+def library_sql(template, table, column, params, rules):
+    """The SQL Query of a tool-made test definition with its placeholders filled in, or Skip."""
+    values = {str(k or "").strip().lower(): v for k, v in params.items()}
+
+    def fill(m):
+        word = m.group(1)
+        if word.lower() in TABLE_WORDS:
+            return table["name"]
+        if word.lower() in COLUMN_WORDS:
+            if not column:
+                raise Skip("this test must be added on a column (its SQL uses the column placeholder)")
+            if column not in table["columns"]:
+                raise Skip(f"{table['name']} has no column '{column}'")
+            return column
+        if word.lower() not in values:
+            raise Skip(f"its SQL uses the placeholder {word}, which is not a parameter of the test case")
+        text = "" if values[word.lower()] is None else str(values[word.lower()]).strip()
+        if not text:
+            raise Skip(f"the parameter {word} is empty")
+        if len(text) > rules.MAX_VALUE_LENGTH or NOT_IN_A_VALUE.search(text):
+            raise Skip(f"the parameter {word} ('{text[:40]}') has a quote, a curly bracket or is too long - refused")
+        return text
+    return PLACEHOLDER.sub(fill, str(template or ""))
 
 
 # --- the project's own test definitions (Test Library, names cg...) ---------------------------
@@ -559,12 +596,14 @@ def custom_file(rule_id, table, description, severity, sql, rules, *, column="",
                                "-- Returns the BAD rows. 0 rows = PASS.", sql]) + "\n"
 
 
-def convert(case, tables, files, rules, definition_enabled=lambda name: None):
+def convert(case, tables, files, rules, definition_enabled=lambda name: None, definition_of=lambda name: None):
     """Write the dbt rule file of one test case. Returns (file name, rule type, why it is off or "")
-    or raises Skip. definition_enabled(name) -> False when the test definition is switched off."""
+    or raises Skip. definition_enabled(name) -> False when the test definition is switched off;
+    definition_of(name) -> the test definition (its SQL Query is needed for one made in the tool)."""
     definition = case["testDefinition"]["name"]
     label = case["testDefinition"].get("displayName") or definition
-    if definition not in KNOWN_DEFINITIONS:
+    made = None if definition in KNOWN_DEFINITIONS else (definition_of(definition) or {})
+    if made is not None and made.get("provider") != "user":       # a built-in type we do not know
         raise Skip(f"the test type '{label}' cannot be turned into a dbt rule")
     schema, table_name, column = link_parts(case)
     table = tables.get(table_name)
@@ -601,6 +640,19 @@ def convert(case, tables, files, rules, definition_enabled=lambda name: None):
         def render(rule_id):
             return custom_file(rule_id, table, description, severity, sql, rules,
                                enabled=enabled, why_off=why_off)
+    elif made is not None:                   # made in the tool: its SQL Query, checked like a custom SQL
+        if not str(made.get("sqlExpression") or "").strip():
+            raise Skip(f"the test definition '{label}' has no SQL Query (Test Library -> edit it)")
+        try:
+            sql = custom_sql(library_sql(made["sqlExpression"], table, column, params, rules),
+                             table, schema, tables, rules)
+        except Skip as why:
+            raise Skip(f"the SQL Query of the test definition '{label}' cannot be used: {why}")
+        rule_type = definition
+
+        def render(rule_id):
+            return custom_file(rule_id, table, description, severity, sql, rules, column=column or "",
+                               definition=definition, enabled=enabled, why_off=why_off)
     else:
         rule_type = COLUMN_TYPES[definition]
         if rule_type == "between":
@@ -734,20 +786,28 @@ def wants_disable(case):
     return DISABLE_WORD.match(text.strip()) is not None
 
 
-def definition_switch(token):
-    """name -> True / False (the Test Library switch) / None (not found); one call per name, remembered."""
+def definition_reader(token):
+    """name -> the test definition of the Test Library / None (not found); one call per name, remembered."""
     known = {}
 
-    def enabled(name):
+    def read(name):
         if name not in known:
             try:
-                d = call("GET", "/dataQuality/testDefinitions/name/" + urllib.parse.quote(name, safe=""), token)
-                known[name] = d.get("enabled") is not False
+                known[name] = call("GET", "/dataQuality/testDefinitions/name/"
+                                   + urllib.parse.quote(name, safe=""), token)
             except urllib.error.HTTPError as e:
                 if e.code != 404:
                     raise
                 known[name] = None
         return known[name]
+    return read
+
+
+def definition_switch(read):
+    """name -> True / False (the Test Library switch) / None (not found)."""
+    def enabled(name):
+        d = read(name)
+        return None if d is None else d.get("enabled") is not False
     return enabled
 
 
@@ -864,7 +924,8 @@ def main():
     except Exception as e:                   # must never stop the new rules below (or dbt)
         print(f"Deleted rules not checked: {type(e).__name__}: {e}")
 
-    definition_enabled = definition_switch(token)
+    definition_of = definition_reader(token)
+    definition_enabled = definition_switch(definition_of)
     if openmetadata_rule_files():            # switched off / on again in OpenMetadata (Test Library, DISABLE)
         try:
             sys.path.insert(0, str(om.ROOT))
@@ -924,7 +985,7 @@ def main():
                        f"it is: '{case['name']}' on {table_name}.")
             continue
         try:
-            name, rule_type, why_off = convert(case, tables, files, rules, definition_enabled)
+            name, rule_type, why_off = convert(case, tables, files, rules, definition_enabled, definition_of)
         except Skip as why:
             skipped.append(f"Not turned into a dbt rule (left as it is in OpenMetadata): "
                            f"'{case['name']}' on {table_name} - {why}.")

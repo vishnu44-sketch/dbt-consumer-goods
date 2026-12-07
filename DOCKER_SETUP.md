@@ -137,6 +137,66 @@ If Git Bash says `the input device is not a TTY`, put `winpty` in front: `winpty
 * Changed the web page (`upload_approntend`) or the `Dockerfile`: `docker compose up -d --build upload-app`
 * Logs: `docker compose logs -f upload-app`
 
+## 9. Add a new rule in the tool
+
+You can make a NEW kind of rule in OpenMetadata. No code change is needed.
+You write the SQL once in the Test Library. Then you use it on any table.
+
+### Step 1 - make the rule type (one time)
+
+1. Open http://localhost:8591/test-library (menu **Test Library**).
+2. Click **Add Test Definition** and fill in:
+   * **Name**: a short name without spaces, for example `valueNotAboveMax`.
+   * **Display Name**: what people see, for example `Value not above max`.
+   * **SQL Query**: one SELECT that returns the BAD rows (0 rows = pass). See the example below.
+   * **Entity Type**: `COLUMN` (rule for one column) or `TABLE` (rule for the whole table).
+   * **Test Platforms**: keep `OpenMetadata`.
+   * **Supported Data Types**: the column types the rule is for.
+     Numbers: `NUMBER`. Text: `VARCHAR` and `CHAR`. Dates: `DATE` and `TIMESTAMP`. (For `TABLE` pick any one.)
+   * **Parameters**: click **Add Parameter** for every value the user must type.
+     Give it a **Name** without spaces (for example `maxValue`) and a **Display Name**.
+3. Click **Save**.
+
+Words you can use in the SQL Query (the tool fills them in):
+
+| Write | It becomes |
+|---|---|
+| `{{ table_name }}` | the table the test is added on |
+| `{{ column_name }}` | the column the test is added on |
+| `{{ maxValue }}` | the value typed for the parameter `maxValue` |
+
+Example:
+
+```sql
+select t.*
+from {{ table_name }} t
+where t.{{ column_name }} > {{ maxValue }}
+```
+
+Rules for the SQL:
+
+* Only one SELECT. No `;`, no comments, no INSERT / UPDATE / DELETE.
+* It must read `{{ table_name }}`. Give the table a short name (`t`) and use it for the columns.
+* It may also read other tables of this project by name (for example `join DIM_PRODUCT p on ...`).
+* A text value goes in quotes: `'{{ status }}'`. A number goes without quotes.
+* On SILVER / GOLD tables add `and t.is_deleted = 'N'` to check only the current rows.
+
+### Step 2 - use it on a table
+
+1. Open the table (for example `FCT_SALES`) -> **Data Observability** -> **Add Test Case**.
+2. Pick the column (for example `qty`) and the **Test Type** `Value not above max`.
+3. Type the value (**Max value** = `1000`), give a name and a description, and save.
+4. Trigger the pipeline in Airflow. The rule becomes a file in `dbt_project\tests\business_rules\` and dbt runs it.
+   On a BRONZE table it only warns. On a SILVER / GOLD table it is an error.
+
+If the SQL is missing or not allowed, the run goes on. The log of the box
+**Rules added in OpenMetadata -> dbt** says why in one line, and the test case stays in OpenMetadata.
+
+### Switch it off / on
+
+* All rules of this type: Test Library -> switch the definition off (on again = they run again).
+* One rule: put the word `DISABLE` at the start of the description of its test case.
+
 ## Notes
 
 * Memory: the stack is kept small (1 web worker, at most 4 tasks at once).
