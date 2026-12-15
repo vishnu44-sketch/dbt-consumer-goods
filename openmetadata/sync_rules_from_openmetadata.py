@@ -26,8 +26,12 @@ numbers; anything else is refused with one line (no rule file). On SILVER / GOLD
 is_deleted column only the current rows (is_deleted = 'N') are checked.
 
 SWITCHING a rule OFF (the rule file stays, dbt does not run it: {{ config(enabled=false ...) }}):
-    * its test definition is switched off in the Test Library (enabled = false), or
-    * the description of its test case starts with the word DISABLE.
+    * ONE rule: the switch of its own row in the Test Library (the row named like the rule, R00N_..._table).
+      The dbt push makes that row with Test Platform "dbt" only, and the tool greys out the switch of such
+      a row. So after every push the row also gets the platform "OpenMetadata" (unlock_switch below);
+    * all rules of one type: that test definition is switched off in the Test Library (enabled = false);
+    * or the description of its test case starts with the word DISABLE.
+A switched-off rule gets the result "Aborted" with the reason on its test case, so the tool shows it is off.
 Switched on / word removed again: the rule runs again at the next run. The sync only switches on
 what it switched off itself (header line "-- disabled_by: openmetadata"); a rule switched off on
 the Rules page of the upload app stays off. A NEW test case whose description starts with DISABLE
@@ -118,6 +122,15 @@ def get_all(path, token):
         after = (page.get("paging") or {}).get("after")
         if not after:
             return rows
+
+
+def send(method, path, token, body, content_type="application/json"):
+    """Like call(), with a JSON body (PATCH wants content type application/json-patch+json)."""
+    req = urllib.request.Request(om.OM + path, data=json.dumps(body).encode("utf-8"), method=method,
+                                 headers={"Authorization": f"Bearer {token}", "Content-Type": content_type})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        text = r.read()
+    return json.loads(text) if text else {}
 
 
 def link_parts(case):
@@ -737,7 +750,7 @@ def openmetadata_rule_files(directory=None):
 def dbt_cases_by_name(token):
     """{name: test case} of this service, soft-deleted ones included (a live one wins over a deleted one)."""
     cases = {}
-    for c in get_all("/dataQuality/testCases?limit=1000&include=all&fields=testDefinition", token):
+    for c in get_all("/dataQuality/testCases?limit=1000&include=all&fields=testDefinition,testCaseResult", token):
         if f"::{om.SERVICE}." in c["entityLink"] and (c["name"] not in cases or not c.get("deleted")):
             cases[c["name"]] = c
     return cases
@@ -786,6 +799,51 @@ def wants_disable(case):
     return DISABLE_WORD.match(text.strip()) is not None
 
 
+# --- the rule's own row in the Test Library ---------------------------------------------------
+# For a rule file R00N_x the dbt push makes the test definition "R00N_x_table" (Test Platform dbt).
+OWN_ROW_NOTE = ("Business rule of this project, run by dbt. Switch it off here: dbt does not run it "
+                "from the next pipeline run on. Switch it on again: it runs again.")
+OFF_STATUS = "Aborted"
+
+
+def own_definition(rule_name):
+    return f"{rule_name}_table"
+
+
+def unlock_switch(rule_name, read, token):
+    """Make the Enabled switch of the rule's own row clickable. The tool greys it out while the Test
+    Platforms of a row do not contain OpenMetadata. Supported Services = Dbt keeps the row out of the
+    Test Type list of Add Test Case (that list asks for the service of the table, Oracle).
+    Returns True when the row was changed."""
+    d = read(own_definition(rule_name))
+    platforms = (d or {}).get("testPlatforms") or []
+    if "dbt" not in platforms or "OpenMetadata" in platforms:
+        return False
+    patch = [{"op": "add", "path": "/testPlatforms/-", "value": "OpenMetadata"},
+             {"op": "add", "path": "/supportedServices", "value": ["Dbt"]}]
+    if not d.get("description"):
+        patch.append({"op": "add", "path": "/description", "value": OWN_ROW_NOTE})
+    send("PATCH", f"/dataQuality/testDefinitions/{d['id']}", token, patch, "application/json-patch+json")
+    return True
+
+
+def show_switched_off(case, why, token):
+    """The visible sign in the tool: the test case of a switched-off rule gets the result Aborted with the
+    reason (once: not again while its last result is Aborted). The next dbt result replaces it."""
+    if ((case.get("testCaseResult") or {}).get("testCaseStatus")) == OFF_STATUS:
+        return
+    send("POST", "/dataQuality/testCases/testCaseResults/" + urllib.parse.quote(case["fullyQualifiedName"], safe=""),
+         token, {"timestamp": int(time.time() * 1000), "testCaseStatus": OFF_STATUS,
+                 "result": f"SWITCHED OFF in OpenMetadata ({why}) - dbt does not run this rule."})
+
+
+def remove_own_definition(rule_name, read, token):
+    """The rule is gone: its own row in the Test Library goes too (else a dead row with a switch stays)."""
+    d = read(own_definition(rule_name))
+    if d and "dbt" in (d.get("testPlatforms") or []) and d.get("provider") != "system":
+        call("DELETE", f"/dataQuality/testDefinitions/{d['id']}?hardDelete=true&recursive=true", token)
+
+
 def definition_reader(token):
     """name -> the test definition of the Test Library / None (not found); one call per name, remembered."""
     known = {}
@@ -811,10 +869,10 @@ def definition_switch(read):
     return enabled
 
 
-def switch_rules(cases, definition_enabled, rules, directory=None):
+def switch_rules(cases, definition_enabled, rules, directory=None, token=None):
     """Switch rule files from OpenMetadata off / on again:
-      off - its test definition (the one it was made from, or the one of its test case now) is switched
-            off in the Test Library, or the description of its test case starts with DISABLE;
+      off - its own row in the Test Library, or the test definition it was made from, is switched off
+            there, or the description of its test case starts with DISABLE;
       on  - none of that any more, and the sync had switched it off itself ("-- disabled_by: openmetadata").
     The file stays; dbt skips it ({{ config(enabled=false ...) }}). One line per switched-off rule."""
     files = rules.RuleFiles(Path(directory or RULES_DIR))
@@ -829,12 +887,19 @@ def switch_rules(cases, definition_enabled, rules, directory=None):
         reasons = []
         own = head.get("test_definition") or DEFINITION_OF_TYPE.get(head.get("rule_type", "").lower())
         current = ((case or {}).get("testDefinition") or {}).get("name")
-        for definition in dict.fromkeys(d for d in (own, current) if d):
-            if definition_enabled(definition) is False:
+        for definition in dict.fromkeys(d for d in (own, current, own_definition(name)) if d):
+            if definition_enabled(definition) is False and definition == own_definition(name):
+                reasons.append("its own row in the Test Library is switched off")
+            elif definition_enabled(definition) is False:
                 reasons.append(f"its test definition {plain_text(definition)} is switched off in the Test Library")
         if case is not None and wants_disable(case):
             reasons.append("the description of its test case starts with DISABLE")
         why = "; ".join(reasons)
+        if reasons and case is not None and token:
+            try:
+                show_switched_off(case, why, token)
+            except Exception as e:           # only the sign in the tool; the rule is switched off anyway
+                print(f"Rule {name}: 'switched off' could not be shown in OpenMetadata ({type(e).__name__}).")
         if reasons and enabled_now:
             text = rules.set_enabled(without_header(text, "disabled_by"), False)
             files.write(name, with_header(text, "disabled_by", f"{CREATED_BY} ({why})"))
@@ -853,10 +918,16 @@ def mark_seen(token):
     files = openmetadata_rule_files()
     cases = dbt_cases_by_name(token)
     seen, _ = load_seen()
+    read = definition_reader(token)
     for name in files:
         case = cases.get(name)
         if case is not None and not case.get("deleted"):
             seen.setdefault(name, {"seen_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+            try:                             # its own switch in the Test Library can be clicked from now on
+                if unlock_switch(name, read, token):
+                    print(f"     Rule {name}: the switch of its own row in the Test Library can be used now.")
+            except Exception as e:
+                print(f"     Rule {name}: its switch in the Test Library could not be unlocked ({type(e).__name__}).")
     save_seen({name: seen[name] for name in seen if name in files})
 
 
@@ -873,6 +944,7 @@ def remove_deleted_rules(token):
             save_seen({})
         return
     cases = dbt_cases_by_name(token)
+    read = definition_reader(token)
     first_time = set() if had_state else tests_with_results()
     for name, path in files.items():
         case = cases.get(name)
@@ -904,6 +976,10 @@ def remove_deleted_rules(token):
             if problem:
                 print(f"  Its test case could not be removed in OpenMetadata ({problem}); "
                       "the next push removes it.")
+        try:
+            remove_own_definition(name, read, token)
+        except Exception as e:
+            print(f"  Its row in the Test Library could not be removed ({type(e).__name__}); delete it there.")
     save_seen({name: seen[name] for name in seen if (RULES_DIR / f"{name}.sql").exists()})
 
 
@@ -930,7 +1006,7 @@ def main():
         try:
             sys.path.insert(0, str(om.ROOT))
             from upload_app.backend import rules
-            switch_rules(dbt_cases_by_name(token), definition_enabled, rules)
+            switch_rules(dbt_cases_by_name(token), definition_enabled, rules, token=token)
         except Exception as e:               # must never stop the new rules below (or dbt)
             print(f"Switched-off rules not checked: {type(e).__name__}: {e}")
 
@@ -940,7 +1016,9 @@ def main():
     ui_definitions |= KNOWN_DEFINITIONS
     cases = get_all("/dataQuality/testCases?limit=1000&fields=testDefinition", token)
     cases = [c for c in cases if f"::{om.SERVICE}." in c["entityLink"]
-             and (c.get("testDefinition") or {}).get("name") in ui_definitions]
+             and (c.get("testDefinition") or {}).get("name") in ui_definitions
+             # not the test case of a dbt rule (its own row has the platform OpenMetadata too, see unlock_switch)
+             and (c.get("testDefinition") or {}).get("name") != own_definition(c["name"])]
 
     # Rules written earlier whose original could not be deleted then: try again, never write a second file.
     state = load_state()

@@ -194,8 +194,16 @@ If the SQL is missing or not allowed, the run goes on. The log of the box
 
 ### Switch it off / on
 
+* One rule: Test Library -> find the row with the name of the rule (for example
+  `R002_is_active_..._silver_table`, Test Platforms `dbt, OpenMetadata`) -> switch it off.
+  On again = it runs again. (The switch can be used after the first run that sent the rule's result.)
 * All rules of this type: Test Library -> switch the definition off (on again = they run again).
-* One rule: put the word `DISABLE` at the start of the description of its test case.
+* Also possible for one rule: put the word `DISABLE` at the start of the description of its test case.
+
+It works from the next pipeline run. A switched-off rule then shows the status **Aborted** on its
+test case, with the text `SWITCHED OFF in OpenMetadata (...)`. dbt does not run it.
+
+To delete one rule: delete its row in the Test Library (bin icon). The next run removes the rule file.
 
 ## Notes
 
