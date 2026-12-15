@@ -581,7 +581,7 @@ def cmd_test(args):
     # target\run_results.json, so a later dbt test by hand always wins.
     PUSH_RESULTS.write_text(CHECK_RESULTS.read_text(encoding="utf-8"), encoding="utf-8")
     print(f"dbt test skipped: {why} - their results from the BRONZE check are used.")
-    print(f"(saved for the step 'Send results to OpenMetadata': {PUSH_RESULTS})")
+    print(f"(saved for the step 'Send test results to OpenMetadata': {PUSH_RESULTS})")
     return 0
 
 

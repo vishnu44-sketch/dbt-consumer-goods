@@ -11,8 +11,8 @@ The whole pipeline from the beginning, one box per step:
       -> build tables: ONE "dbt run" for all tables (tables of a failed BRONZE table are left out)
       -> one box per table: SILVER (SLV_) -> GOLD (DIM_/FCT_) -> REPORTS (RPT_); each only shows the
          result of that table in the one dbt run (green = built, red = dbt error, orange = not built)
-      -> dbt docs -> dbt test -> send results to OpenMetadata
-      -> source files on the OpenMetadata lineage -> Power BI report to OpenMetadata -> report this run
+      -> refresh dbt table and column info -> dbt test -> send test results to OpenMetadata
+      -> update Excel file lineage -> update Power BI lineage -> report this run
 
 BRONZE gate: when a BRZ_ table fails its test, its box is red and the SILVER / GOLD tables built
 from it are orange (NOT built in this run); all other tables are built normally (green). A mail says
@@ -270,7 +270,7 @@ with DAG(
         after_tables = "all_success"
 
     # "docs generate" rewrites run_results.json, so it runs BEFORE "dbt test".
-    dbt_docs = heavy("dbt_docs", "dbt docs generate (lineage)", f"{GATE} docs",
+    dbt_docs = heavy("dbt_docs", "Refresh dbt table and column info", f"{GATE} docs",
                      trigger_rule=after_tables,
                      doc_md="Runs `dbt docs generate` only when a model, a macro or dbt_project.yml changed "
                             "since the last time (or catalog.json is missing). Else it only says so.")
@@ -281,13 +281,13 @@ with DAG(
                             "started again and those results go to OpenMetadata.")
 
     # Runs also when dbt test is red: failed results must reach OpenMetadata too.
-    send_to_om = heavy("send_to_openmetadata", "Send results to OpenMetadata",
+    send_to_om = heavy("send_to_openmetadata", "Send test results to OpenMetadata (only if changed)",
                       f"{PYTHON} openmetadata/push_to_openmetadata.py",
                       trigger_rule="all_done", retries=0,
                       doc_md="Does nothing when OpenMetadata is not running.")
 
     # After the dbt push: puts the files in front of BRONZE; the flow name is only on the file arrows.
-    lineage_to_om = heavy("lineage_to_openmetadata", "Source files on the OpenMetadata lineage",
+    lineage_to_om = heavy("lineage_to_openmetadata", "Update Excel file lineage (only if changed)",
                          f"{PYTHON} openmetadata/push_files_lineage.py",
                          trigger_rule="all_done", retries=0,
                          doc_md="Adds the 5 Excel files in front of the BRONZE tables and this flow's name "
@@ -295,7 +295,7 @@ with DAG(
 
     # After the file lineage: the Power BI report (.pbit) and its arrows from the Oracle tables.
     # "|| true": this box can never stop the flow (the script itself also always ends with code 0).
-    powerbi_to_om = heavy("powerbi_to_openmetadata", "Power BI report to OpenMetadata",
+    powerbi_to_om = heavy("powerbi_to_openmetadata", "Update Power BI lineage (only if changed)",
                          f"{PYTHON} openmetadata/push_powerbi_pbit.py || true",
                          trigger_rule="all_done", retries=0,
                          doc_md="Reads every .pbit in the `powerbi` folder and sends the dashboard, charts, "
