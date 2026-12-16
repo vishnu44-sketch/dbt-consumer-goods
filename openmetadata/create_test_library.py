@@ -174,7 +174,12 @@ def cmd_create():
             print(f"  SKIP {body['name']}: a built-in definition has this name")
             continue
         new = call("PUT", "/dataQuality/testDefinitions", body)
-        print(f"  {'updated' if old else 'created'}  {new['name']:<36} {new['displayName']}")
+        off = bool(old) and old.get("enabled") is False
+        if off:     # a PUT switches the rule on again: a rule that was switched off stays off
+            call("PATCH", f"/dataQuality/testDefinitions/{old['id']}",
+                 [{"op": "replace", "path": "/enabled", "value": False}], "application/json-patch+json")
+        print(f"  {'updated' if old else 'created'}  {new['name']:<36} {new['displayName']}"
+              + ("  (stays switched off)" if off else ""))
     print(f"Done: {len(DEFINITIONS)} test definitions in the OpenMetadata Test Library.")
 
 

@@ -403,6 +403,13 @@ def create_library(args):
                     data=json.dumps([{"op": "add", "path": "/description", "value": body["description"]}]).encode("utf-8"),
                     headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json-patch+json"})
                 urllib.request.urlopen(req, timeout=60).read()
+            if old and old.get("enabled") is False:
+                # a PUT switches the rule on again: a rule that was switched off stays off
+                req = urllib.request.Request(
+                    om.OM + f"/dataQuality/testDefinitions/{old['id']}", method="PATCH",
+                    data=json.dumps([{"op": "replace", "path": "/enabled", "value": False}]).encode("utf-8"),
+                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json-patch+json"})
+                urllib.request.urlopen(req, timeout=60).read()
         done += 1
         word = ("would " if args.dry_run else "") + ("update" if old else "create") + ("" if args.dry_run else "d")
         print(f"  {word:<14} {body['displayName']:<58} {rule['entity']:<7} {rule['name']}")
