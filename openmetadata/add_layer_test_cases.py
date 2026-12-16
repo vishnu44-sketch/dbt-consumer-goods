@@ -7,7 +7,7 @@
     python add_layer_test_cases.py --only NAME ...    only the test case(s) with this name
     python add_layer_test_cases.py --include-failing-bronze
                                                       also add the BRONZE test cases that FAIL on the demo data
-    python add_layer_test_cases.py --excel            write docs/data_quality_test_cases.xlsx (for the manager)
+    python add_layer_test_cases.py --excel            write docs/data_quality_test_cases.xlsx
     python add_layer_test_cases.py --remove           take the test cases out of the tool again
                                                       (also with --layer / --only / --dry-run)
 
@@ -84,7 +84,7 @@ def check_list():
         name, text = case["name"], lib.description(case)
         problem = None
         if case["no"] not in lib.MANAGER or lib.MANAGER[case["no"]]["status"] == "not_applicable":
-            problem = f"its number {case['no']} is not a manager test case with rules"
+            problem = f"its number {case['no']} is not a test case with rules"
         elif names[name] > 1:
             problem = "the name is used twice"
         elif not re.match(r"^[a-z][a-z0-9_]*$", name) or len(name) > MAX_NAME:
@@ -137,7 +137,7 @@ def print_list(cases):
             mine = [case for case in rows if case["no"] == man["no"]]
             if not mine and man["status"] != "not_applicable":
                 continue
-            print(f"  {man['no']}  {man['category']} - {man['test']}   [manager: {man['severity']}]"
+            print(f"  {man['no']}  {man['category']} - {man['test']}   [severity: {man['severity']}]"
                   + {"partly": "   PARTLY", "not_applicable": "   NOT APPLICABLE"}.get(man["status"], ""))
             if man["status"] != "covered":
                 print(f"      {man['note']}")
@@ -362,7 +362,7 @@ def check_library():
         elif not re.match(rf"^{lib.LIBRARY_PREFIX}[A-Za-z0-9]+$", rule["name"]):
             problem = f"the name must start with {lib.LIBRARY_PREFIX} and have only letters and digits"
         elif rule["no"] not in lib.MANAGER or rule["entity"] not in ("TABLE", "COLUMN"):
-            problem = "its manager case or its entity (TABLE / COLUMN) is not known"
+            problem = "its test case number or its entity (TABLE / COLUMN) is not known"
         elif bool(rule["same_as"]) == bool(rule["query"]):
             problem = "it needs same_as or query (one of the two)"
         elif rule["entity"] == "COLUMN" and not rule["kinds"]:
@@ -458,8 +458,8 @@ def remove_library(args):
 
 # --- the Excel file for the manager -----------------------------------------------------------
 
-COLUMNS = [("No", 7), ("Category", 14), ("Manager's test case", 30), ("Our table", 26), ("Column(s)", 22),
-           ("Rule used", 30), ("Parameters / SQL", 60), ("Severity (manager)", 12),
+COLUMNS = [("No", 7), ("Category", 14), ("Test case", 30), ("Our table", 26), ("Column(s)", 22),
+           ("Rule used", 30), ("Parameters / SQL", 60), ("Severity", 12),
            ("What happens in our pipeline if it fails", 42), ("Result on current demo data", 22),
            ("Status", 44), ("Add by hand: Test Type to pick (Test Library rule)", 46),
            ("Add by hand: where to add it and what to type", 46), ("Test case name", 42)]
@@ -546,7 +546,7 @@ def write_excel(path=EXCEL_FILE):
     summary["A1"].font = Font(bold=True, size=14)
     summary["A2"] = (f"Results: demo data, tested on {lib.TESTED_ON}. "
                      "Made by openmetadata/add_layer_test_cases.py --excel from openmetadata/layer_test_cases.py.")
-    titles = ["Layer", "Manager's test cases", "Covered", "Partly", "Not applicable", "Our test cases",
+    titles = ["Layer", "Test cases asked for", "Covered", "Partly", "Not applicable", "Our test cases",
               "Added by default", "Added only with the option", "Pass on demo data", "Fail on demo data"]
     keys = ["manager", "covered", "partly", "not_applicable", "cases", "by_default", "with_option", "pass", "fail"]
     header(summary, 4, titles)

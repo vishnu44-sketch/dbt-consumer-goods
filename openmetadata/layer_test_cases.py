@@ -2,17 +2,17 @@
 
 This file is only the LIST. It is read by add_layer_test_cases.py, which
   * adds the test cases to OpenMetadata (like Add Test Case in the tool), and
-  * writes the Excel file docs/data_quality_test_cases.xlsx for the manager.
+  * writes the Excel file docs/data_quality_test_cases.xlsx.
 
 MANAGER_CASES   the 17 test cases of the manager: number, layer, category, name, severity,
                 status (covered / partly / not_applicable) and a note in plain words.
-CASES           our test cases: one per table (or column). Each belongs to one manager case.
+CASES           our test cases: one per table (or column). Each belongs to one test case of the list.
                 Only the names in SHORT_LIST are used (19: bronze 8, silver 6, gold 5).
 LIBRARY         the 17 rules of the Test Library ("Bronze - ...", "Silver - ...", "Gold - ..."), to add
                 test cases by hand in the tool. See the end of this file.
 
 One test case:
-    no          number of the manager case it belongs to (B1 ... G6)
+    no          number of the test case of the list it belongs to (B1 ... G6)
     name        name of the test case: <table>_<what it checks>, lower case, at most 40 characters
     table       the table it is added on
     column      the column it is added on ("" = on the table)
@@ -23,7 +23,7 @@ One test case:
                 rows = the number of rows the check returned (bad rows; 1 for a check on one total)
 
 The description of a test case is built from this (see description()):
-    <name>: <Layer> - <Category> - <Manager's test case>: <what>. Severity: <blocking|warning>.
+    <name>: <Layer> - <Category> - <Test case>: <what>. Severity: <blocking|warning>.
 It starts with the name because the pipeline names the dbt rule after the first 40 characters of
 the description (R00N_<those characters>_<layer>), and add_layer_test_cases.py finds a test case
 again by that start, also after the pipeline turned it into a rule.
@@ -44,9 +44,9 @@ IF_IT_FAILS = {
 }
 
 NOTES = [
-    "What blocks in our pipeline: only BRONZE. A failed rule on a BRZ_ table (also one the manager calls "
+    "What blocks in our pipeline: only BRONZE. A failed rule on a BRZ_ table (also one marked "
     "'warning') holds back the tables built from it and sends a mail. A failed SILVER or GOLD rule turns "
-    "the box 'dbt test' red, but the tables are already loaded. The manager's flow also skips GOLD when a "
+    "the box 'dbt test' red, but the tables are already loaded. The requested flow also skips GOLD when a "
     "SILVER rule fails - our pipeline does not do that.",
     "Not applicable: S4 UoM and Currency Normalization (our data has no unit-of-measure, currency or FX "
     "columns) and G6 Dashboard Refresh Readiness (not a rule: it is the order of the pipeline - Airflow "
@@ -661,11 +661,11 @@ def library_description(r):
     man = MANAGER[r["no"]]
     values = "; ".join(f"**{q['displayName']}** - {q['description']}" for q in r["params"]) or "nothing"
     return "\n\n".join([
-        f"**{man['layer'].capitalize()} rule, {man['category']}.** Manager's test case {r['no']}: {man['test']}.",
+        f"**{man['layer'].capitalize()} rule, {man['category']}.** Test case {r['no']}: {man['test']}.",
         f"Checks: {r['checks']}",
         f"Add it on: {r['add_on']}.",
         f"Values to type: {values}",
-        f"Severity (manager): {man['severity']}.",
+        f"Severity: {man['severity']}.",
         f"If it fails: {LIBRARY_IF_IT_FAILS[man['layer']]}",
         "Run by dbt at the next pipeline run (see sync_rules_from_openmetadata.py).",
     ])

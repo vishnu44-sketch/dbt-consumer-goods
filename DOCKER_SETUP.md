@@ -288,10 +288,10 @@ MSYS_NO_PATHCONV=1 docker exec cg_airflow_scheduler /opt/cg-venv/bin/python /opt
 
 ### Add the test cases in one go (not by hand)
 
-The manager's list of data quality test cases (17, by layer) is in one file:
+The list of data quality test cases (17, by layer) is in one file:
 `openmetadata\layer_test_cases.py`. It has 19 test cases on our tables (bronze 8, silver 6, gold 5), each with its category,
 table, column, test type and values. One command adds them to the tool, so you do not click
-**Add Test Case** 19 times. The same file makes the Excel file for the manager.
+**Add Test Case** 19 times. The same file makes the Excel file.
 
 Run these in Git Bash (the containers must be running):
 
