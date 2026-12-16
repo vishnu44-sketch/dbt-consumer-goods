@@ -239,7 +239,54 @@ Not run by the pipeline (they stay in the tool, the log says why):
 | Compare 2 tables for differences | it uses OpenMetadata's own diff engine, not one SELECT. Write the comparison as a **Custom SQL Query** |
 | Column Values To Be At Expected Location | it needs OpenMetadata's own map data (cities / postal codes), which is not in Oracle |
 
-## 10. Add the Bronze / Silver / Gold test cases in one go
+## 10. Bronze / Silver / Gold rules and test cases
+
+### The Bronze / Silver / Gold rules in the Test Library (add test cases by hand)
+
+One command puts 17 rules in the Test Library (Bronze 6, Silver 6, Gold 5). It adds **no test case**.
+Their names start with the layer, for example `Bronze - Completeness - Non-Empty Batch`,
+`Silver - Consistency - Referential Integrity`, `Gold - Uniqueness - Reporting Grain`.
+Run in Git Bash (the containers must be running):
+
+```bash
+MSYS_NO_PATHCONV=1 docker exec cg_airflow_scheduler /opt/cg-venv/bin/python /opt/project/openmetadata/add_layer_test_cases.py --library
+```
+
+Look at them: http://localhost:8591/test-library.
+The description of each rule says what it checks, on which table to add it and what to type.
+
+Add a test case by hand - example `Silver - Consistency - Referential Integrity`:
+
+1. Open the table `SLV_SALES_ORDERS` -> **Data Observability** -> **Add Test Case**.
+2. Choose **Column Level** and the column `sku_id`.
+3. **Test Type**: `Silver - Consistency - Referential Integrity`.
+4. **Master table** = `SLV_PRODUCTS`, **Master column** = `sku_id`.
+5. Give a name (for example `slv_sales_orders_sku_in_products`) and a description, and save.
+6. Trigger the pipeline in Airflow. The test case becomes a dbt rule (`R001_...`) and gets its result.
+
+What to pick and type for each of our 19 test cases: the two **Add by hand** columns of
+`docs\data_quality_test_cases.xlsx`.
+
+Good to know:
+
+* A rule for a whole table (no column) is under **Table Level**; a rule on a column is offered only for
+  columns of the right kind (text / number).
+* 3 Gold rules are made for one table: `Silver-to-Gold Reconciliation` (only `FCT_SALES`),
+  `Cross-Mart Alignment` (only `RPT_TOP_PRODUCTS`), `No Missing Regions` (only `RPT_MONTHLY_SALES`).
+  `Enrichment Fill Rate` and `Reporting Grain` are only for tables with the column `is_deleted` (not `BRZ_`).
+* A wrong table or a wrong value does not stop the run: the log of the box
+  **Rules added in OpenMetadata -> dbt** says why in one line, and the test case stays in the tool.
+* Switch a rule off / on in the Test Library: the same as in section 9.
+* Run the command again after a change in `openmetadata\layer_test_cases.py`: the rules are updated, nothing is added twice.
+
+Take the 17 rules out of the Test Library again (a rule that is still used by a test case or a dbt rule
+is not removed; the command says which):
+
+```bash
+MSYS_NO_PATHCONV=1 docker exec cg_airflow_scheduler /opt/cg-venv/bin/python /opt/project/openmetadata/add_layer_test_cases.py --remove-library
+```
+
+### Add the test cases in one go (not by hand)
 
 The manager's list of data quality test cases (17, by layer) is in one file:
 `openmetadata\layer_test_cases.py`. It has 19 test cases on our tables (bronze 8, silver 6, gold 5), each with its category,

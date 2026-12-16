@@ -8,6 +8,8 @@ MANAGER_CASES   the 17 test cases of the manager: number, layer, category, name,
                 status (covered / partly / not_applicable) and a note in plain words.
 CASES           our test cases: one per table (or column). Each belongs to one manager case.
                 Only the names in SHORT_LIST are used (19: bronze 8, silver 6, gold 5).
+LIBRARY         the 17 rules of the Test Library ("Bronze - ...", "Silver - ...", "Gold - ..."), to add
+                test cases by hand in the tool. See the end of this file.
 
 One test case:
     no          number of the manager case it belongs to (B1 ... G6)
@@ -452,3 +454,230 @@ def fails(case):
 def blocks_if_added(case):
     """A BRONZE table rule that fails on the demo data: adding it would hold back tables."""
     return table_layer(case) == "bronze" and fails(case)
+
+
+# ================================================================ THE RULES OF THE TEST LIBRARY
+# The 17 kinds of check behind the short list, as rules of the Test Library of the tool (names layer...).
+# There they show as "<Layer> - <Category> - <title>" and are picked by hand in Add Test Case (Test Type).
+# add_layer_test_cases.py --library creates them, --remove-library removes them.
+#
+# One rule:
+#     name      name of the test definition: layer<1 bronze, 2 silver, 3 gold><manager case><what>
+#               (so the Test Library lists them together, in the order of the manager's list)
+#     no        the manager case it belongs to: gives the layer, the category and the severity
+#     title     the last part of the display name
+#     entity    TABLE (added on the table) or COLUMN (added on a column)
+#     checks    what it checks, in plain words
+#     add_on    on which of our tables / columns to add it
+#     same_as   it runs as this test type of the pipeline (same builder, same checks), with the values 'fixed'
+#     query     or: its own SQL Query - one SELECT of the BAD rows; the pipeline fills in
+#               {{ table_name }}, {{ column_name }} and {{ parameter name }}
+#     kinds     COLUMN rules: the kinds of column the tool offers it for (text, number, date)
+#     params    the values typed in Add Test Case
+#     use       the test cases of the short list made with it: (name, column to pick, values to type)
+LIBRARY_PREFIX = "layer"
+TEXT, NUMBER, DATE = "text", "number", "date"
+ANY = (TEXT, NUMBER, DATE)
+
+
+def p(name, display, data_type, description, required=True):
+    return {"name": name, "displayName": display, "dataType": data_type, "description": description,
+            "required": required}
+
+
+def use(case, column=None, **values):
+    """A test case of the list made with this rule. column / values: only when they are not those of the case
+    (a case that is a Custom SQL Query in CASES has its column and values in the SQL)."""
+    return case, column, values
+
+
+def query_of(case_name):
+    return next(case for case in ALL_CASES if case["name"] == case_name)["params"]["sqlExpression"]
+
+
+def rule(name, no, title, entity, checks, add_on, same_as=None, fixed=None, query=None, kinds=(), params=(),
+         use=()):
+    return {"name": LIBRARY_PREFIX + name, "no": no, "title": title, "entity": entity, "checks": checks,
+            "add_on": add_on, "same_as": same_as, "fixed": dict(fixed or {}), "query": query, "kinds": tuple(kinds),
+            "params": list(params), "use": list(use)}
+
+
+FILL_RATE_QUERY = sql("""
+    select n.total_rows, n.empty_rows
+    from (
+        select count(*) as total_rows, count(case when t.{{ column_name }} is null then 1 end) as empty_rows
+        from {{ table_name }} t
+        where t.is_deleted = 'N'
+    ) n
+    where n.empty_rows > 0 and n.empty_rows * 100 >= n.total_rows * {{ maxEmptyPercent }}
+""")["sqlExpression"]
+GRAIN_QUERY = sql("""
+    select {{ grainColumns }}, count(*) as duplicate_rows
+    from {{ table_name }} t
+    where t.is_deleted = 'N'
+    group by {{ grainColumns }}
+    having count(*) > 1
+""")["sqlExpression"]
+
+LIBRARY = [
+    # ---------------------------------------------------------------- BRONZE
+    rule("1B1FeedArrival", "B1", "Daily Feed Arrival", "TABLE",
+         "The table has at least 1 row loaded in the last day (column loaded_at).",
+         "any BRZ_ table, for example BRZ_SALES_ORDERS",
+         same_as="tableRowInsertedCountToBeBetween", fixed=LAST_DAY,
+         use=[use("brz_sales_orders_feed_arrived")]),
+    rule("1B2NonEmptyBatch", "B2", "Non-Empty Batch", "TABLE",
+         "The table has at least 1 row.",
+         "any BRZ_ table, for example BRZ_SALES_ORDERS, BRZ_PRODUCTS",
+         same_as="cgRowCountBetween", fixed=AT_LEAST_1_ROW,
+         use=[use("brz_sales_orders_not_empty"), use("brz_products_not_empty")]),
+    rule("1B3IdentifierPresent", "B3", "Mandatory Identifier Present", "COLUMN",
+         "The column is never empty or only spaces.",
+         "a text key column of a BRZ_ table, for example BRZ_SALES_ORDERS.order_id, BRZ_DISTRIBUTORS.distributor_id",
+         same_as="cgNoBlankText", kinds=[TEXT],
+         use=[use("brz_sales_orders_order_id_present"), use("brz_distributors_distributor_id_present")]),
+    rule("1B4CodePattern", "B4", "Code Starts With / Pattern", "COLUMN",
+         "Every value fits the pattern (empty values are not checked).",
+         "a text code column of a BRZ_ table, for example BRZ_PRODUCTS.sku_id",
+         same_as="cgMatchesPattern", kinds=[TEXT],
+         params=[p("pattern", "Pattern", "STRING",
+                   "What the value must look like: % = any characters, _ = one character. "
+                   "Example: SKU% (starts with SKU).")],
+         use=[use("brz_products_sku_id_starts_with_sku")]),
+    rule("1B4EmailFormat", "B4", "E-mail Format", "COLUMN",
+         "Every value looks like name@domain.ext (empty values are not checked).",
+         "an e-mail column of a BRZ_ table, for example BRZ_DISTRIBUTORS.email",
+         same_as="cgValidEmail", kinds=[TEXT],
+         use=[use("brz_distributors_email_format")]),
+    rule("1B5KeyUnique", "B5", "Replay Check (Key Loaded Once)", "COLUMN",
+         "No value of the key column is loaded twice.",
+         "the business key column of a BRZ_ table, for example BRZ_DISTRIBUTORS.distributor_id",
+         same_as="columnValuesToBeUnique", kinds=ANY,
+         use=[use("brz_distributors_distributor_id_unique")]),
+    # ---------------------------------------------------------------- SILVER
+    rule("2S1GrainUnique", "S1", "Entity Grain Unique (2 Columns)", "TABLE",
+         "The pair of values of two columns is there only once.",
+         "a SLV_ table with a key of two columns, for example SLV_SALES_ORDERS (order_id + line_no)",
+         same_as="cgUniqueCombination",
+         params=[p("columnA", "Column A", "STRING", "First column of the key, for example order_id."),
+                 p("columnB", "Column B", "STRING", "Second column of the key, for example line_no.")],
+         use=[use("slv_sales_orders_order_line_unique")]),
+    rule("2S2ValuePositive", "S2", "Value Positive", "COLUMN",
+         "The number is greater than 0.",
+         "a number column of a SLV_ table, for example SLV_SALES_ORDERS.qty",
+         same_as="cgValuePositive", kinds=[NUMBER],
+         use=[use("slv_sales_orders_qty_positive")]),
+    rule("2S3ReferentialIntegrity", "S3", "Referential Integrity", "COLUMN",
+         "Every value exists in a column of the master table (empty values are not checked).",
+         "a key column of a SLV_ table that points to master data, for example SLV_SALES_ORDERS.sku_id",
+         same_as="cgValueExistsInTable", kinds=[TEXT, NUMBER],
+         params=[p("refTable", "Master table", "STRING", "Name of the master table, for example SLV_PRODUCTS."),
+                 p("refColumn", "Master column", "STRING", "Column of the master table, for example sku_id.")],
+         use=[use("slv_sales_orders_sku_in_products")]),
+    rule("2S5GrossQtyPrice", "S5", "Gross = Qty x Price", "TABLE",
+         "In every row the gross amount = quantity x unit price.",
+         "FCT_SALES (gross_amount is not in a SLV_ table)",
+         same_as="cgGrossEqualsQtyTimesPrice",
+         params=[p("grossColumn", "Gross column", "STRING", "Gross amount column: gross_amount."),
+                 p("qtyColumn", "Quantity column", "STRING", "Quantity column: qty."),
+                 p("priceColumn", "Price column", "STRING", "Unit price column: unit_price."),
+                 p("tolerance", "Tolerance", "NUMBER", "Allowed rounding difference: 0.01 (empty = 0).",
+                   required=False)],
+         use=[use("fct_sales_gross_is_qty_x_price")]),
+    rule("2S5NetGrossDiscount", "S5", "Net = Gross - Discount", "TABLE",
+         "In every row the net amount = gross amount less the discount percent.",
+         "FCT_SALES (net_amount is not in a SLV_ table)",
+         same_as="cgNetEqualsGrossMinusDiscount",
+         params=[p("netColumn", "Net column", "STRING", "Net amount column: net_amount."),
+                 p("grossColumn", "Gross column", "STRING", "Gross amount column: gross_amount."),
+                 p("discountPctColumn", "Discount % column", "STRING", "Discount percent column: discount_pct."),
+                 p("tolerance", "Tolerance", "NUMBER", "Allowed rounding difference: 0.01 (empty = 0).",
+                   required=False)],
+         use=[use("fct_sales_net_is_gross_less_discount")]),
+    rule("2S6FillRate", "S6", "Enrichment Fill Rate", "COLUMN",
+         "Less than the given percent of the rows has an empty value in the column.",
+         "a column of a SLV_ table that must be filled, for example SLV_DISTRIBUTORS.region. "
+         "Only on a table with the column is_deleted (SLV_, DIM_, FCT_, RPT_), not on a BRZ_ table",
+         query=FILL_RATE_QUERY, kinds=ANY,
+         params=[p("maxEmptyPercent", "Max empty percent", "NUMBER",
+                   "A number, for example 1: the rule fails when 1 percent or more of the rows is empty.")],
+         use=[use("slv_distributors_region_fill_rate", "region", maxEmptyPercent="1")]),
+    # ---------------------------------------------------------------- GOLD
+    rule("3G1GoodQtyFormula", "G1", "KPI Good Qty = Produced - Rejected", "TABLE",
+         "In every row the good quantity = produced quantity - rejected quantity.",
+         "FCT_PRODUCTION",
+         same_as="cgGoodEqualsProducedMinusRejected",
+         params=[p("goodColumn", "Good qty column", "STRING", "Good quantity column: qty_good."),
+                 p("producedColumn", "Produced qty column", "STRING", "Produced quantity column: qty_produced."),
+                 p("rejectedColumn", "Rejected qty column", "STRING", "Rejected quantity column: qty_rejected.")],
+         use=[use("fct_production_good_qty_formula")]),
+    rule("3G2SilverGoldReconciliation", "G2", "Silver-to-Gold Reconciliation", "TABLE",
+         "Rows, orders, gross and net sales of FCT_SALES are equal to SLV_SALES_ORDERS (tolerance 0.01).",
+         "only FCT_SALES (the rule is made for this table; on another table it is not run and the log says why)",
+         query=query_of("fct_sales_matches_slv_sales_orders"),
+         use=[use("fct_sales_matches_slv_sales_orders")]),
+    rule("3G3CrossMartAlignment", "G3", "Cross-Mart Alignment", "TABLE",
+         "The share of sales of every product in RPT_TOP_PRODUCTS fits the total net sales of RPT_MONTHLY_SALES.",
+         "only RPT_TOP_PRODUCTS (the rule is made for this table; on another table it is not run and the log "
+         "says why)",
+         query=query_of("rpt_top_products_share_matches_monthly"),
+         use=[use("rpt_top_products_share_matches_monthly")]),
+    rule("3G4ReportingGrain", "G4", "Reporting Grain", "TABLE",
+         "There is only one row per reporting grain (the columns you type).",
+         "a RPT_ table, for example RPT_MONTHLY_SALES (year_month, region, category). "
+         "Only on a table with the column is_deleted (SLV_, DIM_, FCT_, RPT_), not on a BRZ_ table",
+         query=GRAIN_QUERY,
+         params=[p("grainColumns", "Grain columns", "STRING",
+                   "The columns of the grain with a comma between them, for example: year_month, region, category")],
+         use=[use("rpt_monthly_sales_grain_unique", grainColumns="year_month, region, category")]),
+    rule("3G5RegionsPresent", "G5", "No Missing Regions", "TABLE",
+         "Every region that has sales in FCT_SALES is in RPT_MONTHLY_SALES.",
+         "only RPT_MONTHLY_SALES (the rule is made for this table; on another table it is not run and the log "
+         "says why)",
+         query=query_of("rpt_monthly_sales_all_regions_present"),
+         use=[use("rpt_monthly_sales_all_regions_present")]),
+]
+
+# For sync_rules_from_openmetadata.py: {rule name: (the test type it runs as, {fixed values})}.
+LIBRARY_ALIASES = {r["name"]: (r["same_as"], r["fixed"]) for r in LIBRARY if r["same_as"]}
+LIBRARY_IF_IT_FAILS = {
+    "bronze": "On a BRZ_ table: the tables built from it are not loaded in that run, and an alert mail is sent.",
+    "silver": "The box 'dbt test' turns red in Airflow. The tables are already loaded.",
+    "gold": "The box 'dbt test' turns red in Airflow. The tables are already loaded.",
+}
+
+
+def library_layer(r):
+    return MANAGER[r["no"]]["layer"]
+
+
+def library_display(r):
+    """What the Test Library and the Test Type list show: <Layer> - <Category> - <title>."""
+    man = MANAGER[r["no"]]
+    return f"{man['layer'].capitalize()} - {man['category']} - {r['title']}"
+
+
+def library_description(r):
+    man = MANAGER[r["no"]]
+    values = "; ".join(f"**{q['displayName']}** - {q['description']}" for q in r["params"]) or "nothing"
+    return "\n\n".join([
+        f"**{man['layer'].capitalize()} rule, {man['category']}.** Manager's test case {r['no']}: {man['test']}.",
+        f"Checks: {r['checks']}",
+        f"Add it on: {r['add_on']}.",
+        f"Values to type: {values}",
+        f"Severity (manager): {man['severity']}.",
+        f"If it fails: {LIBRARY_IF_IT_FAILS[man['layer']]}",
+        "Run by dbt at the next pipeline run (see sync_rules_from_openmetadata.py).",
+    ])
+
+
+def library_rule_of(case):
+    """(the rule of the Test Library to pick for this test case, column to pick, {parameter: value to type})
+    or None when no rule of LIBRARY is made for it."""
+    for r in LIBRARY:
+        for name, column, values in r["use"]:
+            if name == case["name"]:
+                typed = values or {q["name"]: case["params"][q["name"]] for q in r["params"]
+                                   if q["name"] in case["params"]}
+                return r, column or case["column"], typed
+    return None

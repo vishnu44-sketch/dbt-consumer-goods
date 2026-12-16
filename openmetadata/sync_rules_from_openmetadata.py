@@ -24,7 +24,8 @@ meaning as OpenMetadata's own check):
     Column Values To Be Not In Set, Column Values To Match Regex Pattern, Column Values To Not Match Regex
     (not supported, with the reason in one line: see NOT_SUPPORTED below)
 and the project's own test definitions of the Test Library (names cg..., see CG_RULES below:
-not blank, positive, e-mail, pattern, Y/N flag, row count, exists in table, price <= MRP, ...).
+not blank, positive, e-mail, pattern, Y/N flag, row count, exists in table, price <= MRP, ...)
+and the Bronze / Silver / Gold rules of the Test Library (names layer..., see LAYER_RULES below).
 A NEW test definition made in the tool (Test Library -> Add Test Definition) works too, with no code:
 its field "SQL Query" holds one SELECT that returns the BAD rows, with the placeholders
 {{ table_name }}, {{ column_name }} and {{ parameter name }}. They are filled in from the test case and
@@ -771,6 +772,13 @@ TABLE_LEVEL = {"cgUniqueCombination", "cgRowCountBetween", "cgColumnALessOrEqual
                "cgGoodEqualsProducedMinusRejected", "cgNoSalesForInactiveProduct"}
 TABLE_LEVEL |= {name for name in OM_RULES if name.startswith("table")}
 KNOWN_DEFINITIONS = set(COLUMN_TYPES) | {CUSTOM_SQL} | set(CG_RULES) | set(OM_RULES)
+# The Bronze / Silver / Gold rules of the Test Library (names layer..., list: layer_test_cases.py). Most are a
+# second name for a test type above - same builder, same checks, some values fixed:
+# {rule name: (test type, {fixed values})}. The others have a SQL Query (see library_sql above).
+try:
+    from layer_test_cases import LIBRARY_ALIASES as LAYER_RULES
+except Exception:                            # without the list they are reported in one line, not run
+    LAYER_RULES = {}
 
 
 # --- header lines of a rule file ------------------------------------------------------------
@@ -833,7 +841,8 @@ def convert(case, tables, files, rules, definition_enabled=lambda name: None, de
     definition_of(name) -> the test definition (its SQL Query is needed for one made in the tool)."""
     definition = case["testDefinition"]["name"]
     label = case["testDefinition"].get("displayName") or definition
-    made = None if definition in KNOWN_DEFINITIONS else (definition_of(definition) or {})
+    base, fixed = LAYER_RULES.get(definition, (definition, {}))      # a layer rule runs as the test type behind it
+    made = None if base in KNOWN_DEFINITIONS else (definition_of(definition) or {})
     if made is not None and made.get("provider") != "user":       # a built-in type we do not know
         if definition in NOT_SUPPORTED:
             raise Skip(f"the test type '{label}' cannot be run by dbt: {NOT_SUPPORTED[definition]}")
@@ -842,22 +851,22 @@ def convert(case, tables, files, rules, definition_enabled=lambda name: None, de
     table = tables.get(table_name)
     if table is None:
         raise Skip(f"{table_name} is not a bronze, silver or gold table of this dbt project")
-    params = params_of(case)
+    params = {**params_of(case), **fixed}
     description = description_of(case, rules)
     severity = "warn" if table["layer"] == "bronze" else "error"
     enabled = definition_enabled(definition) is not False
     why_off = "" if enabled else f"its test definition {definition} is switched off in the Test Library"
 
-    if definition in CG_RULES or definition in OM_RULES:
-        cg_column = "" if definition in TABLE_LEVEL else (column or "")
-        build = CG_RULES.get(definition) or OM_RULES[definition]
-        sql = build(CgCase(tables, table, None if definition in TABLE_LEVEL else column, params, rules))
+    if base in CG_RULES or base in OM_RULES:
+        cg_column = "" if base in TABLE_LEVEL else (column or "")
+        build = CG_RULES.get(base) or OM_RULES[base]
+        sql = build(CgCase(tables, table, None if base in TABLE_LEVEL else column, params, rules))
         rule_type = definition
 
         def render(rule_id):
             return custom_file(rule_id, table, description, severity, sql, rules, column=cg_column,
                                definition=definition, enabled=enabled, why_off=why_off)
-    elif definition == CUSTOM_SQL:
+    elif base == CUSTOM_SQL:
         strategy = str(params.get("strategy") or "ROWS").strip().upper()
         operator = str(params.get("operator") or "<=").strip()
         try:
@@ -887,7 +896,7 @@ def convert(case, tables, files, rules, definition_enabled=lambda name: None, de
             return custom_file(rule_id, table, description, severity, sql, rules, column=column or "",
                                definition=definition, enabled=enabled, why_off=why_off)
     else:
-        rule_type = COLUMN_TYPES[definition]
+        rule_type = COLUMN_TYPES[base]
         if rule_type == "between":
             rule_params = {"min": params.get("minValue"), "max": params.get("maxValue")}
         elif rule_type == "accepted_values":
