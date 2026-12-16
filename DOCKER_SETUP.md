@@ -205,6 +205,40 @@ test case, with the text `SWITCHED OFF in OpenMetadata (...)`. dbt does not run 
 
 To delete one rule: delete its row in the Test Library (bin icon). The next run removes the rule file.
 
+### Test types the pipeline runs
+
+You can also pick a built-in **Test Type** of the tool in **Add Test Case**. No Step 1 is needed.
+At the next pipeline run it becomes a dbt rule, like above. Min and Max are both included; one of the two may stay empty.
+
+| Test Type in the tool | On | Passes when |
+|---|---|---|
+| Table Row Count To Equal | table | the number of rows is exactly **Count** |
+| Table Row Count To Be Between | table | the number of rows is between **Min** and **Max** |
+| Table Row Inserted Count To be Between | table | the number of rows of the last N hours / days / months / years is between **Min Row Count** and **Max Row Count**. **Column Name** = a date column, **Range Type** = `HOUR`, `DAY`, `MONTH` or `YEAR`, **Interval** = N |
+| Table Column Count To Equal | table | the table has exactly **Count** columns |
+| Table Column Count To Be Between | table | the number of columns is between **Min** and **Max** |
+| Table Column Name To Exist | table | the table has the column **Column Name** |
+| Table Column Names To Match Set | table | the table has exactly the columns of **Column Names** (comma separated). **Ordered** on = also in this order |
+| Column Value Max. / Min. / Mean / Median / Std Dev To Be Between | number column | the highest / lowest / average / middle value / standard deviation is between **Min** and **Max** |
+| Column Values Sum To Be Between | number column | the sum is between **Min** and **Max** |
+| Column Value Lengths To Be Between | text column | every text has between **Min** and **Max** characters |
+| Column Values Missing Count | column | the number of empty values is exactly **Missing Count**. **Missing Value to Match** (for example `["NA","N/A"]`) = these values count as empty too |
+| Column Values To Be Not In Set | column | no value is one of **Forbidden Values** |
+| Column Values To Match Regex Pattern | text column | every value matches the **RegEx Pattern** (empty values are not checked) |
+| Column Values To Not Match Regex | text column | no value matches the **RegEx Pattern** (an empty value fails, like in OpenMetadata) |
+| Column Values To Be Not Null / Unique / Between / In Set | column | as before |
+| Custom SQL Query | table | your SELECT returns no rows |
+
+On SILVER / GOLD tables only the current rows (`is_deleted = 'N'`) are counted. A wrong value (for example a
+text in **Min**) does not stop the run: the log says why in one line and the test case stays in OpenMetadata.
+
+Not run by the pipeline (they stay in the tool, the log says why):
+
+| Test Type in the tool | Why |
+|---|---|
+| Compare 2 tables for differences | it uses OpenMetadata's own diff engine, not one SELECT. Write the comparison as a **Custom SQL Query** |
+| Column Values To Be At Expected Location | it needs OpenMetadata's own map data (cities / postal codes), which is not in Oracle |
+
 ## Notes
 
 * Memory: the stack is kept small (1 web worker, at most 4 tasks at once).

@@ -14,6 +14,15 @@ Supported test types of service oracle_consumer_goods:
     Column Values To Be In Set       -> accepted_values   (Allowed Values)
     Custom SQL Query                 -> custom            (one SELECT that returns the BAD rows;
                                                            Strategy ROWS, Threshold 0)
+the other built-in test types of the tool (see OM_RULES below; each becomes one SELECT with the same
+meaning as OpenMetadata's own check):
+    Table Row Count To Equal / To Be Between, Table Row Inserted Count To be Between,
+    Table Column Count To Equal / To Be Between, Table Column Name To Exist,
+    Table Column Names To Match Set                        (the column checks read Oracle's ALL_TAB_COLUMNS),
+    Column Value Max. / Min. / Mean / Median / Std Dev To Be Between, Column Values Sum To Be Between,
+    Column Value Lengths To Be Between, Column Values Missing Count,
+    Column Values To Be Not In Set, Column Values To Match Regex Pattern, Column Values To Not Match Regex
+    (not supported, with the reason in one line: see NOT_SUPPORTED below)
 and the project's own test definitions of the Test Library (names cg..., see CG_RULES below:
 not blank, positive, e-mail, pattern, Y/N flag, row count, exists in table, price <= MRP, ...).
 A NEW test definition made in the tool (Test Library -> Add Test Definition) works too, with no code:
@@ -549,10 +558,219 @@ CG_RULES = {
     "cgStockNotExpired": _cg_stock_not_expired,
     "cgShippedWithinDays": _cg_shipped_within_days,
 }
+# --- OpenMetadata's built-in test types -------------------------------------------------------
+# Same meaning as OpenMetadata's own validators (openmetadata-ingestion, metadata/data_quality/validations):
+# Min / Max are both inclusive and one of the two may be empty; a check on ONE value of the table (count,
+# sum, mean, ...) returns one row when it fails; a check on the values returns the bad rows.
+MAX_INTERVAL = 36500
+RANGE_TYPES = ("HOUR", "DAY", "MONTH", "YEAR")
+NOT_IN_A_REGEX = re.compile(r"\{\{|\{%|\{#|\}\}|%\}|#\}|\(\?|[\x00-\x1f]")
+
+
+def _om_bounds(c, low_param, high_param):
+    low, high = c.number(low_param, required=False), c.number(high_param, required=False)
+    if low is None and high is None:
+        raise Skip("enter Min, Max or both")
+    if low is not None and high is not None and float(low) > float(high):
+        raise Skip("Min must not be greater than Max")
+    return low, high
+
+
+def _om_outside(value, low, high):
+    return " or ".join(([f"{value} < {low}"] if low is not None else [])
+                       + ([f"{value} > {high}"] if high is not None else []))
+
+
+def _om_one_value(c, name, expression, condition, where=()):
+    """One row (the value) when the value of the whole table breaks the condition."""
+    where = list(where) + c.current(c.table, "t")
+    return (f"select n.{name}\nfrom (\n    select {expression} as {name}\n    from {c.rel()} t\n"
+            + ("    where " + "\n      and ".join(where) + "\n" if where else "")
+            + f") n\nwhere {condition}")
+
+
+def _om_literals(c, param, column):
+    """The values of a list parameter as checked literals for this column."""
+    kind = c.table["columns"][column]["kind"]
+    values = value_list(c.params.get(param.lower()))
+    if not values:
+        raise Skip(f"the parameter {param} is empty")
+    if len(values) > c.rules.MAX_VALUES:
+        raise Skip(f"the parameter {param} has more than {c.rules.MAX_VALUES} values")
+    try:
+        literals = [c.rules._literal(v, kind if kind in ("number", "date") else "text", f"the parameter {param}")
+                    for v in values]
+    except c.rules.RuleProblem as exc:
+        raise Skip(str(exc).rstrip("."))
+    return ", ".join(dict.fromkeys(literals))
+
+
+def _om_regex(c, param):
+    """The pattern as a text literal (quotes doubled). A regex may use single curly brackets ({2,5})."""
+    text = c.raw(param)
+    if not text:
+        raise Skip(f"the parameter {param} is empty")
+    if len(text) > c.rules.MAX_VALUE_LENGTH:
+        raise Skip(f"the parameter {param} is longer than {c.rules.MAX_VALUE_LENGTH} characters")
+    if NOT_IN_A_REGEX.search(text):
+        raise Skip(f"the parameter {param} ('{text[:40]}') has text that is not allowed "
+                   "(double curly brackets, (? or a control character) - refused")
+    try:
+        re.compile(text)
+    except (re.error, RecursionError, OverflowError):
+        raise Skip(f"the parameter {param} ('{text[:40]}') is not a valid regular expression")
+    return "'" + text.replace("'", "''") + "'"
+
+
+def _om_dictionary(c):
+    """ALL_TAB_COLUMNS of the tested table. Its owner comes from dbt's ref() / source(), so the rule
+    stays attached to its dbt table and works when the tables belong to another user than the login."""
+    return (f"from all_tab_columns\n    where owner = upper('{c.rel()[:-3]}.schema }}}}')\n"
+            f"      and table_name = '{c.table['name']}'")
+
+
+def _om_row_count_between(c):
+    low, high = _om_bounds(c, "minValue", "maxValue")
+    return _om_one_value(c, "row_count", "count(*)", _om_outside("n.row_count", low, high))
+
+
+def _om_row_count_equal(c):
+    return _om_one_value(c, "row_count", "count(*)", f"n.row_count <> {c.number('value', whole=True)}")
+
+
+def _om_row_inserted_count_between(c):
+    col = c.column_param("columnName", DATE)
+    unit = c.raw("rangeType").upper()
+    if unit not in RANGE_TYPES:
+        raise Skip(f"the parameter rangeType must be one of {', '.join(RANGE_TYPES)}")
+    interval = int(c.number("rangeInterval", whole=True))
+    if interval > MAX_INTERVAL:
+        raise Skip(f"the parameter rangeInterval must not be more than {MAX_INTERVAL}")
+    low, high = _om_bounds(c, "min", "max")
+    # like OpenMetadata: a DATE column counts from the start of that day, a TIMESTAMP column to the second
+    now = "current_date" if c.table["columns"][col]["type"].upper().startswith("DATE") else "current_timestamp"
+    since = {"HOUR": f"{now} - {interval} / 24", "DAY": f"{now} - {interval}",
+             "MONTH": f"add_months({now}, -{interval})", "YEAR": f"add_months({now}, -{interval * 12})"}[unit]
+    if now == "current_date":
+        since = f"trunc({since})"
+    return _om_one_value(c, "row_count", "count(*)", _om_outside("n.row_count", low, high),
+                         where=[f"t.{col} >= {since}"])
+
+
+def _om_column_count(c, condition):
+    return (f"select n.column_count\nfrom (\n    select count(*) as column_count\n    {_om_dictionary(c)}\n"
+            f") n\nwhere n.column_count = 0 or {condition}")
+
+
+def _om_column_count_between(c):
+    low, high = _om_bounds(c, "minColValue", "maxColValue")
+    return _om_column_count(c, _om_outside("n.column_count", low, high))
+
+
+def _om_column_count_equal(c):
+    return _om_column_count(c, f"n.column_count <> {c.number('columnCount', whole=True)}")
+
+
+def _om_column_name_exists(c):
+    name = c.plain_name("columnName").upper()
+    return (f"select '{name}' as missing_column\nfrom dual\nwhere not exists (\n    select 1\n"
+            f"    {_om_dictionary(c)}\n      and column_name = '{name}'\n)")
+
+
+def _om_column_names_match_set(c):
+    names = [n.strip().upper() for n in c.raw("columnNames").split(",")]
+    if names == [""]:
+        raise Skip("the parameter columnNames is empty")
+    for name in names:
+        if len(name) > 128 or not PLAIN_NAME.match(name):
+            raise Skip(f"the parameter columnNames: '{name[:40]}' is not a plain column name - refused")
+    if len(set(names)) != len(names):
+        raise Skip("the parameter columnNames has the same column name twice")
+    ordered = c.raw("ordered").lower() == "true"
+    expected = "\n    union all ".join(f"select '{n}' as column_name, {i} as position from dual"
+                                       for i, n in enumerate(names, 1))
+    return ("select e.column_name as expected_column, a.column_name as found_column\nfrom (\n"
+            f"    {expected}\n) e\nfull outer join (\n"
+            "    select column_name, row_number() over (order by column_id) as position\n"
+            f"    {_om_dictionary(c)}\n) a on a.column_name = e.column_name"
+            + (" and a.position = e.position" if ordered else "")
+            + "\nwhere e.column_name is null or a.column_name is null")
+
+
+def _om_column_value(name, expression):
+    """A "... To Be Between" check on one value of a number column (no value at all = not passed)."""
+    def build(c):
+        col = c.column(NUMBER)
+        low, high = _om_bounds(c, f"minValueFor{name}", f"maxValueFor{name}")
+        short = re.sub(r"\W", "_", expression.split("(")[0]).lower() + "_value"
+        return _om_one_value(c, short, expression.format(col=f"t.{col}"),
+                             f"n.{short} is null or " + _om_outside(f"n.{short}", low, high))
+    return build
+
+
+def _om_lengths_between(c):
+    col = c.column(TEXT)
+    low, high = _om_bounds(c, "minLength", "maxLength")
+    return c.rows(f"t.{col} is not null and ({_om_outside(f'length(t.{col})', low, high)})")
+
+
+def _om_missing_count(c):
+    col = c.column()
+    expected = c.number("missingCountValue", whole=True)
+    missing = f"t.{col} is null"
+    if c.raw("missingValueMatch"):
+        missing += f" or t.{col} in ({_om_literals(c, 'missingValueMatch', col)})"
+    return _om_one_value(c, "missing_count", f"count(case when {missing} then 1 end)",
+                         f"n.missing_count <> {expected}")
+
+
+def _om_not_in_set(c):
+    col = c.column()
+    return c.rows(f"t.{col} in ({_om_literals(c, 'forbiddenValues', col)})")
+
+
+def _om_match_regex(c):
+    col = c.column(TEXT)
+    return c.rows(f"t.{col} is not null and not regexp_like(t.{col}, {_om_regex(c, 'regex')})")
+
+
+def _om_not_match_regex(c):
+    col = c.column(TEXT)       # like OpenMetadata: an empty value does not count as "not matching"
+    return c.rows(f"t.{col} is null or regexp_like(t.{col}, {_om_regex(c, 'forbiddenRegex')})")
+
+
+OM_RULES = {
+    "tableRowCountToBeBetween": _om_row_count_between,
+    "tableRowCountToEqual": _om_row_count_equal,
+    "tableRowInsertedCountToBeBetween": _om_row_inserted_count_between,
+    "tableColumnCountToBeBetween": _om_column_count_between,
+    "tableColumnCountToEqual": _om_column_count_equal,
+    "tableColumnNameToExist": _om_column_name_exists,
+    "tableColumnToMatchSet": _om_column_names_match_set,
+    "columnValueMaxToBeBetween": _om_column_value("MaxInCol", "max({col})"),
+    "columnValueMinToBeBetween": _om_column_value("MinInCol", "min({col})"),
+    "columnValueMeanToBeBetween": _om_column_value("MeanInCol", "avg({col})"),
+    "columnValueMedianToBeBetween": _om_column_value("MedianInCol", "median({col})"),
+    "columnValueStdDevToBeBetween": _om_column_value("StdDevInCol", "stddev_pop({col})"),
+    "columnValuesSumToBeBetween": _om_column_value("ColSum", "sum({col})"),
+    "columnValueLengthsToBeBetween": _om_lengths_between,
+    "columnValuesMissingCount": _om_missing_count,
+    "columnValuesToBeNotInSet": _om_not_in_set,
+    "columnValuesToMatchRegex": _om_match_regex,
+    "columnValuesToNotMatchRegex": _om_not_match_regex,
+}
+# Built-in types that cannot be one read-only SELECT on this project's tables: left in the tool, with the reason.
+NOT_SUPPORTED = {
+    "tableDiff": "it compares with a second table through OpenMetadata's own diff engine, not with one SELECT "
+                 "(write the comparison as a Custom SQL Query instead)",
+    "columnValuesToBeAtExpectedLocation": "it needs OpenMetadata's own map data (cities / postal codes), "
+                                          "which is not in Oracle",
+}
 TABLE_LEVEL = {"cgUniqueCombination", "cgRowCountBetween", "cgColumnALessOrEqualB", "cgPriceNotAboveMrp",
                "cgGrossEqualsQtyTimesPrice", "cgNetEqualsGrossMinusDiscount",
                "cgGoodEqualsProducedMinusRejected", "cgNoSalesForInactiveProduct"}
-KNOWN_DEFINITIONS = set(COLUMN_TYPES) | {CUSTOM_SQL} | set(CG_RULES)
+TABLE_LEVEL |= {name for name in OM_RULES if name.startswith("table")}
+KNOWN_DEFINITIONS = set(COLUMN_TYPES) | {CUSTOM_SQL} | set(CG_RULES) | set(OM_RULES)
 
 
 # --- header lines of a rule file ------------------------------------------------------------
@@ -617,6 +835,8 @@ def convert(case, tables, files, rules, definition_enabled=lambda name: None, de
     label = case["testDefinition"].get("displayName") or definition
     made = None if definition in KNOWN_DEFINITIONS else (definition_of(definition) or {})
     if made is not None and made.get("provider") != "user":       # a built-in type we do not know
+        if definition in NOT_SUPPORTED:
+            raise Skip(f"the test type '{label}' cannot be run by dbt: {NOT_SUPPORTED[definition]}")
         raise Skip(f"the test type '{label}' cannot be turned into a dbt rule")
     schema, table_name, column = link_parts(case)
     table = tables.get(table_name)
@@ -628,10 +848,10 @@ def convert(case, tables, files, rules, definition_enabled=lambda name: None, de
     enabled = definition_enabled(definition) is not False
     why_off = "" if enabled else f"its test definition {definition} is switched off in the Test Library"
 
-    if definition in CG_RULES:
+    if definition in CG_RULES or definition in OM_RULES:
         cg_column = "" if definition in TABLE_LEVEL else (column or "")
-        sql = CG_RULES[definition](CgCase(tables, table, None if definition in TABLE_LEVEL else column,
-                                          params, rules))
+        build = CG_RULES.get(definition) or OM_RULES[definition]
+        sql = build(CgCase(tables, table, None if definition in TABLE_LEVEL else column, params, rules))
         rule_type = definition
 
         def render(rule_id):

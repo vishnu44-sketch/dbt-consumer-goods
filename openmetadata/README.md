@@ -88,6 +88,9 @@ A rule can be added in OpenMetadata only; it becomes a dbt rule by itself.
 | Column Values To Be In Set | Column | the column, **Allowed Values** | every value must be in the list |
 | Custom SQL Query | Table | **SQL Expression**; leave Strategy on `ROWS` and Threshold empty or `0` | your query |
 
+The other built-in test types (row count, column count, max / min / mean, regex, ...) work too:
+see the table **Test types the pipeline runs** in `DOCKER_SETUP.md`, section 9.
+
 **Custom SQL Query:** write one `SELECT` that returns the **bad rows** (0 rows = pass), for example
 
 ```sql
