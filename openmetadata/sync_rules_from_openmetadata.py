@@ -1056,6 +1056,27 @@ def unlock_switch(rule_name, read, token):
     return True
 
 
+def name_own_row(rule_name, path, case, read, token):
+    """A readable Display Name on the rule's own row: "R001 - <the rule it was made from> (<TABLE>)",
+    e.g. "R001 - Bronze - Completeness - Non-Empty Batch (BRZ_PRODUCTS)". Only while the row has no
+    display name of its own (one typed by the user is kept). Returns the new display name or None."""
+    d = read(own_definition(rule_name))
+    if not d or "dbt" not in (d.get("testPlatforms") or []) or (d.get("displayName") or d["name"]) != d["name"]:
+        return None
+    made_from = None
+    for line in path.read_text(encoding="utf-8").splitlines()[:15]:
+        m = re.match(r"^--\s*test_definition\s*:\s*(\S+)", line.strip(), re.I)
+        if m:
+            made_from = m.group(1)
+    if not made_from:
+        return None
+    label = (read(made_from) or {}).get("displayName") or made_from
+    display = f"{rule_name.split('_', 1)[0]} - {label} ({link_parts(case)[1]})"[:250]
+    send("PATCH", f"/dataQuality/testDefinitions/{d['id']}", token,
+         [{"op": "add", "path": "/displayName", "value": display}], "application/json-patch+json")
+    return display
+
+
 def show_switched_off(case, why, token):
     """The visible sign in the tool: the test case of a switched-off rule gets the result Aborted with the
     reason (once: not again while its last result is Aborted). The next dbt result replaces it."""
@@ -1157,6 +1178,12 @@ def mark_seen(token):
                     print(f"     Rule {name}: the switch of its own row in the Test Library can be used now.")
             except Exception as e:
                 print(f"     Rule {name}: its switch in the Test Library could not be unlocked ({type(e).__name__}).")
+            try:                             # a readable name on its own row
+                display = name_own_row(name, files[name], case, read, token)
+                if display:
+                    print(f"     Rule {name}: its row in the Test Library is now shown as '{display}'.")
+            except Exception as e:
+                print(f"     Rule {name}: its row in the Test Library got no display name ({type(e).__name__}).")
     save_seen({name: seen[name] for name in seen if name in files})
 
 
