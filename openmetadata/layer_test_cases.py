@@ -403,7 +403,7 @@ CASES = [
 # The other test cases above are a reserve: put a name in this list to use it too.
 SHORT_LIST = (
     # bronze
-    "brz_sales_orders_feed_arrived", "brz_sales_orders_not_empty", "brz_products_not_empty",
+    "brz_sales_orders_order_date_not_future", "brz_sales_orders_not_empty", "brz_products_not_empty",
     "brz_sales_orders_order_id_present", "brz_distributors_distributor_id_present",
     "brz_products_sku_id_starts_with_sku", "brz_distributors_email_format",
     "brz_distributors_distributor_id_unique",
@@ -521,11 +521,6 @@ GRAIN_QUERY = sql("""
 
 LIBRARY = [
     # ---------------------------------------------------------------- BRONZE
-    rule("1B1FeedArrival", "B1", "Daily Feed Arrival", "TABLE",
-         "The table has at least 1 row loaded in the last day (column loaded_at).",
-         "any BRZ_ table, for example BRZ_SALES_ORDERS",
-         same_as="tableRowInsertedCountToBeBetween", fixed=LAST_DAY,
-         use=[use("brz_sales_orders_feed_arrived")]),
     rule("1B2NonEmptyBatch", "B2", "Non-Empty Batch", "TABLE",
          "The table has at least 1 row.",
          "any BRZ_ table, for example BRZ_SALES_ORDERS, BRZ_PRODUCTS",
@@ -549,6 +544,11 @@ LIBRARY = [
          "an e-mail column of a BRZ_ table, for example BRZ_DISTRIBUTORS.email",
          same_as="cgValidEmail", kinds=[TEXT],
          use=[use("brz_distributors_email_format")]),
+    rule("1B4DateNotInFuture", "B4", "Date Not In Future", "COLUMN",
+         "No date in the column is after today (empty values are not checked).",
+         "a date column of a BRZ_ table, for example BRZ_SALES_ORDERS.order_date, BRZ_PRODUCTION_BATCHES.mfg_date",
+         same_as="cgDateNotInFuture", kinds=[DATE],
+         use=[use("brz_sales_orders_order_date_not_future")]),
     rule("1B5KeyUnique", "B5", "Replay Check (Key Loaded Once)", "COLUMN",
          "No value of the key column is loaded twice.",
          "the business key column of a BRZ_ table, for example BRZ_DISTRIBUTORS.distributor_id",
