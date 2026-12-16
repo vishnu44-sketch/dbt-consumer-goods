@@ -8,6 +8,8 @@
     python add_layer_test_cases.py --include-failing-bronze
                                                       also add the BRONZE test cases that FAIL on the demo data
     python add_layer_test_cases.py --excel            write docs/data_quality_test_cases.xlsx (for the manager)
+    python add_layer_test_cases.py --remove           take the test cases out of the tool again
+                                                      (also with --layer / --only / --dry-run)
 
 After adding: trigger the pipeline. At its next run every test case becomes a dbt rule
 (R00N_<name>..., see sync_rules_from_openmetadata.py), dbt runs it and the result is sent back.
@@ -281,6 +283,40 @@ def add(cases, args):
         print("Now trigger the pipeline in Airflow: each test case becomes a dbt rule and gets its result.")
 
 
+# --- remove -------------------------------------------------------------------------------------
+
+def remove(cases, args):
+    """Take the test cases of the list out of OpenMetadata again: the test case itself (not a rule yet) or
+    the test case of its rule R00N_... (the pipeline then removes the rule file at its next run)."""
+    token = om.token()
+    in_tool = {c["name"]: c for c in get_all("/dataQuality/testCases?limit=1000", token)
+               if f"::{om.SERVICE}." in c["entityLink"]}
+    _, rule_files = already_there(token)
+    removed = rules = missing = 0
+    for case in cases:
+        as_rule = re.compile(rf"^R\d{{3}}_{re.escape(rule_slug(case))}_{lib.table_layer(case)}$")
+        names = [n for n in in_tool if n == case["name"] or as_rule.match(n)]
+        rule = next((name for text, name in rule_files if text.startswith(case["name"] + ":")), None)
+        for name in names:
+            is_rule = name != case["name"]
+            if not args.dry_run:
+                call("DELETE", f"/dataQuality/testCases/{in_tool[name]['id']}?hardDelete=true&recursive=true", token)
+            removed += 1
+            rules += is_rule
+            print(f"  {'would remove' if args.dry_run else 'removed':<14} {name:<41} on {om.table_of(in_tool[name])}"
+                  + ("   (its rule file goes at the next pipeline run)" if is_rule else ""))
+        if not names and rule:
+            missing += 1
+            print(f"  NOT REMOVED    {case['name']:<41} it is the rule file {rule}.sql and has no test case in the tool yet: "
+                  f"trigger the pipeline once, then run --remove again")
+        elif not names:
+            missing += 1
+            print(f"  not there      {case['name']}")
+    print(f"\n{removed} test case(s) {'would be ' if args.dry_run else ''}removed, {missing} not there or not removed.")
+    if rules and not args.dry_run:
+        print("Now trigger the pipeline in Airflow: it removes the rule files of the removed rules.")
+
+
 # --- the Excel file for the manager -----------------------------------------------------------
 
 COLUMNS = [("No", 7), ("Category", 14), ("Manager's test case", 30), ("Our table", 26), ("Column(s)", 22),
@@ -418,7 +454,8 @@ def main():
     parser = argparse.ArgumentParser(description="Add the BRONZE / SILVER / GOLD test cases to OpenMetadata.")
     parser.add_argument("--list", action="store_true", help="only print the test cases")
     parser.add_argument("--excel", action="store_true", help=f"write {EXCEL_FILE.name} in the folder docs")
-    parser.add_argument("--dry-run", action="store_true", help="say what would be added, add nothing")
+    parser.add_argument("--dry-run", action="store_true", help="say what would be added (or removed), change nothing")
+    parser.add_argument("--remove", action="store_true", help="take the test cases out of the tool again")
     parser.add_argument("--layer", choices=lib.LAYERS, help="only this layer")
     parser.add_argument("--only", nargs="+", metavar="NAME", help="only the test case(s) with this name")
     parser.add_argument("--include-failing-bronze", action="store_true",
@@ -433,6 +470,9 @@ def main():
         print_list(cases)
         return
     print(f"OpenMetadata: {om.OM}")
+    if args.remove:
+        remove(lib.CASES if not (args.layer or args.only) else cases, args)
+        return
     add(cases, args)
 
 
