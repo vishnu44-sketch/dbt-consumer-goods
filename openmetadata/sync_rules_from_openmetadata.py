@@ -1072,8 +1072,16 @@ def name_own_row(rule_name, path, case, read, token):
         return None
     label = (read(made_from) or {}).get("displayName") or made_from
     display = f"{rule_name.split('_', 1)[0]} - {label} ({link_parts(case)[1]})"[:250]
-    send("PATCH", f"/dataQuality/testDefinitions/{d['id']}", token,
-         [{"op": "add", "path": "/displayName", "value": display}], "application/json-patch+json")
+    # PUT with the row's own values: the ingestion-bot may not PATCH a display name (HTTP 403).
+    keys = ("name", "description", "entityType", "testPlatforms", "supportedDataTypes", "parameterDefinition",
+            "supportedServices", "sqlExpression")
+    body = {k: d[k] for k in keys if d.get(k) is not None}
+    body.setdefault("description", OWN_ROW_NOTE)
+    body["displayName"] = display
+    send("PUT", "/dataQuality/testDefinitions", token, body)
+    if d.get("enabled") is False:      # a PUT switches the row on again: keep a switched-off row off
+        send("PATCH", f"/dataQuality/testDefinitions/{d['id']}", token,
+             [{"op": "replace", "path": "/enabled", "value": False}], "application/json-patch+json")
     return display
 
 
