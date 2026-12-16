@@ -11,7 +11,7 @@ The whole pipeline from the beginning, one box per step:
       -> build tables: ONE "dbt run" for all tables (tables of a failed BRONZE table are left out)
       -> one box per table: SILVER (SLV_) -> GOLD (DIM_/FCT_) -> REPORTS (RPT_); each only shows the
          result of that table in the one dbt run (green = built, red = dbt error, orange = not built)
-      -> refresh dbt metadata (table and column list) -> dbt test -> send test results to OpenMetadata
+      -> update lineage info (new tables and columns, dbt docs) -> dbt test -> send test results to OpenMetadata
       -> update Excel file lineage -> update Power BI lineage -> report this run
 
 BRONZE gate: when a BRZ_ table fails its test, its box is red and the SILVER / GOLD tables built
@@ -270,7 +270,7 @@ with DAG(
         after_tables = "all_success"
 
     # "docs generate" rewrites run_results.json, so it runs BEFORE "dbt test".
-    dbt_docs = heavy("dbt_docs", "Refresh dbt metadata", f"{GATE} docs",
+    dbt_docs = heavy("dbt_docs", "Update lineage (new columns)", f"{GATE} docs",
                      trigger_rule=after_tables,
                      doc_md="Runs `dbt docs generate` only when a model, a macro or dbt_project.yml changed "
                             "since the last time (or catalog.json is missing). Else it only says so.")
