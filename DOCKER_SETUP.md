@@ -239,6 +239,50 @@ Not run by the pipeline (they stay in the tool, the log says why):
 | Compare 2 tables for differences | it uses OpenMetadata's own diff engine, not one SELECT. Write the comparison as a **Custom SQL Query** |
 | Column Values To Be At Expected Location | it needs OpenMetadata's own map data (cities / postal codes), which is not in Oracle |
 
+## 10. Add the Bronze / Silver / Gold test cases in one go
+
+The manager's list of data quality test cases (17, by layer) is in one file:
+`openmetadata\layer_test_cases.py`. It has 58 test cases on our tables, each with its category,
+table, column, test type and values. One command adds them to the tool, so you do not click
+**Add Test Case** 58 times. The same file makes the Excel file for the manager.
+
+Run these in Git Bash (the containers must be running):
+
+See the list (nothing is changed):
+
+```bash
+MSYS_NO_PATHCONV=1 docker exec cg_airflow_scheduler /opt/cg-venv/bin/python /opt/project/openmetadata/add_layer_test_cases.py --list
+```
+
+Add the test cases to the tool:
+
+```bash
+MSYS_NO_PATHCONV=1 docker exec cg_airflow_scheduler /opt/cg-venv/bin/python /opt/project/openmetadata/add_layer_test_cases.py
+```
+
+Then **trigger the pipeline** in Airflow (http://localhost:8095). Each test case becomes a dbt rule
+(`R001_...`, `R002_...`), dbt runs it and the result shows in the tool.
+
+Make the Excel file `docs\data_quality_test_cases.xlsx` again (after a change in the list):
+
+```bash
+MSYS_NO_PATHCONV=1 docker exec cg_airflow_scheduler /opt/cg-venv/bin/python /opt/project/openmetadata/add_layer_test_cases.py --excel
+```
+
+Good to know:
+
+* You can run the command again. Nothing is added twice, also after the pipeline made the rules.
+* 3 BRONZE test cases fail on the demo data (bad rows are in the demo files on purpose). A failed
+  BRONZE rule holds back the tables built from that BRZ_ table. So they are **not added**; the command
+  prints them with the reason. To add them too, put `--include-failing-bronze` at the end.
+* A failed SILVER / GOLD rule does not hold back anything: the box **dbt test: all rules** turns red.
+  On the demo data 1 does that (`slv_distributors_email_fill_rate`: 3 of 100 distributors have no e-mail).
+* Only one layer: add `--layer bronze` (or `silver`, `gold`). Only some: `--only <name> <name>`.
+  Only look, add nothing: `--dry-run`.
+* A table or test type that is missing in the tool is reported in one line and left out; the rest is added.
+* Not applicable to our data (no rule): UoM and currency normalization, dashboard refresh readiness.
+  The Excel file says why, and which test cases are only partly covered.
+
 ## Notes
 
 * Memory: the stack is kept small (1 web worker, at most 4 tasks at once).
