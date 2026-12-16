@@ -165,6 +165,14 @@ def main(args):
     except OSError as e:
         say(f"     Rules in OpenMetadata not remembered: {e}")
 
+    # The failed RECORDS of the failed tests (the first 50 per test) go to their test cases, so the tool shows
+    # them and not only a count. After the results: OpenMetadata takes failed rows only on a test case whose
+    # last result is Failed. This never stops the push.
+    try:
+        py(HERE / "push_failed_rows.py")
+    except OSError as e:
+        say(f"     Failed rows not sent: {e}")
+
     # --- 3. Result table --------------------------------------------------------
     say()
     say("3/3  Business rule results as OpenMetadata shows them")

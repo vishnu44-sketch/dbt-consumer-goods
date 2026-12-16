@@ -121,6 +121,7 @@ run_ingestion.ps1          runs one of the two .yml files inside the OpenMetadat
 push_to_openmetadata.ps1   the one command (parts 1-3 above)
 om_tools.py                read-only helper: table list, rule results, check
 push_results_fast.py       fast way: sends only the test results (called by the push)
+push_failed_rows.py        sends the failed records (first 50) of every failed test (called by the push)
 remove_old_tests.py        removes test cases of dbt tests that no longer exist (called by the push)
 sync_rules_from_openmetadata.py   rules added in the OpenMetadata UI -> dbt rule files (called before dbt test)
 ```

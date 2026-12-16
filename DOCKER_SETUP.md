@@ -205,6 +205,23 @@ test case, with the text `SWITCHED OFF in OpenMetadata (...)`. dbt does not run 
 
 To delete one rule: delete its row in the Test Library (bin icon). The next run removes the rule file.
 
+### See the failed records
+
+When a rule fails, the tool shows the records too, not only the count:
+
+1. Open the table -> **Data Observability** -> click the failed test case.
+2. The failed rows are in the table under its result.
+
+Good to know:
+
+* Only the first **50** failed rows are shown (to change it: the variable `OM_FAILED_ROWS`). Long text is cut after 500 characters.
+* It works for BRONZE, SILVER and GOLD rules. The box **Send test results to OpenMetadata** sends the rows;
+  its log has one line per rule, for example `R003: 12 failed row(s) sent to OpenMetadata`.
+* A rule on one value of a table (row count, column count, sum, ...) shows one row with that value, not records.
+* When the rule passes at a later run, its old rows are gone.
+* The old rows of a rule that is **switched off** stay until it runs again: the ingestion-bot of the tool
+  has no right to remove them (the log says so in one line).
+
 ### Test types the pipeline runs
 
 You can also pick a built-in **Test Type** of the tool in **Add Test Case**. No Step 1 is needed.

@@ -112,6 +112,10 @@ if (-not $sent) {
 try { & $python (Join-Path $here "sync_rules_from_openmetadata.py") --seen }
 catch { Write-Host "     Rules in OpenMetadata not remembered: $($_.Exception.Message)" }
 
+# The failed RECORDS of the failed tests (the first 50 per test) go to their test cases. This never stops the push.
+try { & $python (Join-Path $here "push_failed_rows.py") }
+catch { Write-Host "     Failed rows not sent: $($_.Exception.Message)" }
+
 # --- 3. Result table --------------------------------------------------------
 Write-Host ""
 Write-Host "3/3  Business rule results as OpenMetadata shows them"
