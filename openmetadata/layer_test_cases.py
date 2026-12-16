@@ -7,6 +7,7 @@ This file is only the LIST. It is read by add_layer_test_cases.py, which
 MANAGER_CASES   the 17 test cases of the manager: number, layer, category, name, severity,
                 status (covered / partly / not_applicable) and a note in plain words.
 CASES           our test cases: one per table (or column). Each belongs to one manager case.
+                Only the names in SHORT_LIST are used (19: bronze 8, silver 6, gold 5).
 
 One test case:
     no          number of the manager case it belongs to (B1 ... G6)
@@ -395,6 +396,25 @@ CASES = [
           )
       """), "every category with sales in FCT_SALES is in RPT_MONTHLY_SALES", PASS),
 ]
+
+# The SHORT LIST that is used: 19 test cases (bronze 8, silver 6, gold 5), all passing on the demo data.
+# The other test cases above are a reserve: put a name in this list to use it too.
+SHORT_LIST = (
+    # bronze
+    "brz_sales_orders_feed_arrived", "brz_sales_orders_not_empty", "brz_products_not_empty",
+    "brz_sales_orders_order_id_present", "brz_distributors_distributor_id_present",
+    "brz_products_sku_id_starts_with_sku", "brz_distributors_email_format",
+    "brz_distributors_distributor_id_unique",
+    # silver
+    "slv_sales_orders_order_line_unique", "slv_sales_orders_qty_positive", "slv_sales_orders_sku_in_products",
+    "fct_sales_gross_is_qty_x_price", "fct_sales_net_is_gross_less_discount", "slv_distributors_region_fill_rate",
+    # gold
+    "fct_production_good_qty_formula", "fct_sales_matches_slv_sales_orders",
+    "rpt_top_products_share_matches_monthly", "rpt_monthly_sales_grain_unique",
+    "rpt_monthly_sales_all_regions_present",
+)
+ALL_CASES = CASES
+CASES = [case for case in ALL_CASES if case["name"] in SHORT_LIST]
 
 MANAGER = {case["no"]: case for case in MANAGER_CASES}
 

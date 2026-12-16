@@ -242,9 +242,9 @@ Not run by the pipeline (they stay in the tool, the log says why):
 ## 10. Add the Bronze / Silver / Gold test cases in one go
 
 The manager's list of data quality test cases (17, by layer) is in one file:
-`openmetadata\layer_test_cases.py`. It has 58 test cases on our tables, each with its category,
+`openmetadata\layer_test_cases.py`. It has 19 test cases on our tables (bronze 8, silver 6, gold 5), each with its category,
 table, column, test type and values. One command adds them to the tool, so you do not click
-**Add Test Case** 58 times. The same file makes the Excel file for the manager.
+**Add Test Case** 19 times. The same file makes the Excel file for the manager.
 
 Run these in Git Bash (the containers must be running):
 
