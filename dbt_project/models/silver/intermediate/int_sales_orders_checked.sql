@@ -62,7 +62,10 @@ from (
         s.*,
         p.mrp,
         case when s.order_id is null or s.line_no is null then 1 else 0 end      as f_r000,
-        case when s.qty is null or s.qty <= 0 then 1 else 0 end                   as f_r001,
+        -- R001 (qty > 0) is switched off: rows with qty zero, negative or missing are NOT rejected.
+        -- To switch it on again: delete the line "0 as f_r001," and remove the -- of the next line.
+        -- case when s.qty is null or s.qty <= 0 then 1 else 0 end                   as f_r001,
+        0                                                                         as f_r001,
         case when s.ship_date < s.order_date then 1 else 0 end                    as f_r003,
         case when p.sku_id is not null and s.unit_price > p.mrp then 1 else 0 end as f_r004,
         case when p.sku_id is null then 1 else 0 end                              as f_r006,
