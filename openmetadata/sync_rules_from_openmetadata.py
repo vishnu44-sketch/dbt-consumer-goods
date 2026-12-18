@@ -1073,8 +1073,11 @@ def name_own_row(rule_name, path, case, read, token):
     label = (read(made_from) or {}).get("displayName") or made_from
     display = f"{rule_name.split('_', 1)[0]} - {label} ({link_parts(case)[1]})"[:250]
     # PUT with the row's own values: the ingestion-bot may not PATCH a display name (HTTP 403).
+    # Read fresh: the row was changed a moment ago (its switch was unlocked) and a PUT with the old
+    # values would undo that. The category goes along too, a PUT without it would remove it.
+    d = call("GET", f"/dataQuality/testDefinitions/{d['id']}", token)
     keys = ("name", "description", "entityType", "testPlatforms", "supportedDataTypes", "parameterDefinition",
-            "supportedServices", "sqlExpression")
+            "supportedServices", "sqlExpression", "dataQualityDimension")
     body = {k: d[k] for k in keys if d.get(k) is not None}
     body.setdefault("description", OWN_ROW_NOTE)
     body["displayName"] = display
@@ -1083,6 +1086,35 @@ def name_own_row(rule_name, path, case, read, token):
         send("PATCH", f"/dataQuality/testDefinitions/{d['id']}", token,
              [{"op": "replace", "path": "/enabled", "value": False}], "application/json-patch+json")
     return display
+
+
+def made_from(path):
+    """The test definition a rule file was made from: its header line "-- test_definition:"
+    (older rule files have none: it follows from their "-- rule_type:"). None when unknown."""
+    head = {}
+    for line in path.read_text(encoding="utf-8").splitlines()[:15]:
+        m = re.match(r"^--\s*(test_definition|rule_type)\s*:\s*(\S+)", line.strip(), re.I)
+        if m:
+            head[m.group(1).lower()] = m.group(2)
+    return head.get("test_definition") or DEFINITION_OF_TYPE.get(head.get("rule_type", "").lower())
+
+
+def copy_dimension(rule_name, path, read, token):
+    """The category (Data Quality Dimension: Completeness, Validity, ...) of the rule it was made from
+    goes on the rule's own row, so the Data Quality page of the tool counts the rule under it and not
+    under "No Dimension". Only while the own row has none (one picked by the user is kept); nothing
+    when the rule it was made from has none. Returns the dimension that was set or None."""
+    d = read(own_definition(rule_name))
+    if not d or "dbt" not in (d.get("testPlatforms") or []) or d.get("dataQualityDimension"):
+        return None
+    original = made_from(path)
+    dimension = (read(original) or {}).get("dataQualityDimension") if original else None
+    if not dimension:
+        return None
+    # PATCH: the ingestion-bot may change this field, and the switch and the display name stay as they are.
+    send("PATCH", f"/dataQuality/testDefinitions/{d['id']}", token,
+         [{"op": "add", "path": "/dataQualityDimension", "value": dimension}], "application/json-patch+json")
+    return dimension
 
 
 def show_switched_off(case, why, token):
@@ -1192,6 +1224,12 @@ def mark_seen(token):
                     print(f"     Rule {name}: its row in the Test Library is now shown as '{display}'.")
             except Exception as e:
                 print(f"     Rule {name}: its row in the Test Library got no display name ({type(e).__name__}).")
+            try:                             # the category of the rule it was made from (Data Dimensions)
+                dimension = copy_dimension(name, files[name], read, token)
+                if dimension:
+                    print(f"     Rule {name}: its row in the Test Library now has the dimension '{dimension}'.")
+            except Exception as e:
+                print(f"     Rule {name}: its row in the Test Library got no dimension ({type(e).__name__}).")
     save_seen({name: seen[name] for name in seen if name in files})
 
 

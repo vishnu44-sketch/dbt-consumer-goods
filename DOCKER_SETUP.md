@@ -189,6 +189,10 @@ Rules for the SQL:
 4. Trigger the pipeline in Airflow. The rule becomes a file in `dbt_project\tests\business_rules\` and dbt runs it.
    On a BRONZE table it only warns. On a SILVER / GOLD table it is an error.
 
+The rule keeps the category (**Data Quality Dimension**, for example `Validity`) of its Test Type.
+So the page **Data Quality** counts it in the right box of **Data Dimensions**, not under `No Dimension`.
+The box changes at the second run after the rule was added (the tool counts again when a new result comes in).
+
 If the SQL is missing or not allowed, the run goes on. The log of the box
 **Rules added in OpenMetadata -> dbt** says why in one line, and the test case stays in OpenMetadata.
 
