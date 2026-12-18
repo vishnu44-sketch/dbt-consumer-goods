@@ -363,11 +363,52 @@ Good to know:
 * Not applicable to our data (no rule): UoM and currency normalization, dashboard refresh readiness.
   The Excel file says why, and which test cases are only partly covered.
 
+## 11. Test only the SILVER or the GOLD rules (no load)
+
+Two small jobs in Airflow (http://localhost:8095). They run only when you trigger them:
+
+| Job | What it tests |
+|---|---|
+| **Consumer Goods: test SILVER rules** (`consumer_goods_test_silver`) | only the SILVER rules |
+| **Consumer Goods: test GOLD rules** (`consumer_goods_test_gold`) | only the GOLD rules |
+
+Each job has 3 boxes:
+
+1. **Read the rules from OpenMetadata** - new rules and switched-off rules, like the main pipeline.
+2. **dbt test: SILVER (or GOLD) rules only** - red = a rule failed.
+3. **Send results and failed records to OpenMetadata** - runs also when box 2 is red.
+
+They do **not** load the Excel files and do **not** build or change any table. The tables are tested
+as they are in Oracle now. The rules of the other layers keep their last result in the tool.
+
+To trigger: Airflow -> **Dags** -> the job -> **Trigger**.
+
+Example - see a GOLD rule fail (the rule "gross = qty x price" is on `FCT_SALES`):
+
+1. In Oracle change one value by hand and commit:
+
+   ```sql
+   update fct_sales set gross_amount = gross_amount + 1 where order_id = 'SO000001' and line_no = 1;
+   commit;
+   ```
+
+2. Trigger **Consumer Goods: test GOLD rules**.
+3. In the tool the rule shows **Failed**, with the changed row under its result.
+
+Good to know:
+
+* The next run of the main pipeline puts the value of the Excel file back (it loads the tables again).
+  The rule then passes again.
+* A rule belongs to the layer of its table (the end of its name: `..._silver`, `..._gold`).
+* A switched-off rule is not run and shows **Aborted**, like in the main pipeline.
+* Only one dbt step runs at a time. Each job sends its own results, also when both are triggered together.
+  Trigger them when the main pipeline is not running.
+
 ## Notes
 
 * Memory: the stack is kept small (1 web worker, at most 4 tasks at once).
 * The tasks use their own Python in `/opt/cg-venv` (dbt 1.12.7 + dbt-oracle 1.12.0, pandas, openpyxl, oracledb).
 * The tasks can run `docker exec` / `docker cp` into `openmetadata_ingestion` (the Docker socket is shared with the containers).
-* Both DAGs run only when you trigger them (no schedule).
+* All DAGs run only when you trigger them (no schedule).
 * A warning like `The "..." variable is not set` when you run `docker compose` is harmless: one value
   in `.env` has a `$` sign. The containers get the value unchanged (`format: raw` in docker-compose.yml).
