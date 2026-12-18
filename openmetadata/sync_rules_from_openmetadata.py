@@ -36,7 +36,8 @@ numbers; anything else is refused with one line (no rule file). On SILVER / GOLD
 is_deleted column only the current rows (is_deleted = 'N') are checked.
 
 SWITCHING a rule OFF (the rule file stays, dbt does not run it: {{ config(enabled=false ...) }}):
-    * ONE rule: the switch of its own row in the Test Library (the row named like the rule, R00N_..._table).
+    * ONE rule: the switch of its own row in the Test Library (the row named like the rule: R00N_... for a
+      rule on one column, R00N_..._table for a rule on the whole table).
       The dbt push makes that row with Test Platform "dbt" only, and the tool greys out the switch of such
       a row. So after every push the row also gets the platform "OpenMetadata" (unlock_switch below);
     * all rules of one type: that test definition is switched off in the Test Library (enabled = false);
@@ -56,6 +57,11 @@ OpenMetadata, header "-- created_by: openmetadata"; rules from the upload app ar
     * A rule whose results were never sent to OpenMetadata is kept: the file
       rules_seen_in_openmetadata.json (next to this script) remembers which rules were seen there.
       "python sync_rules_from_openmetadata.py --seen" only updates that file (done after every push).
+
+A RULE ON ONE COLUMN belongs to that column in OpenMetadata (its test case hangs on the column, so the
+lineage shows its result there): push_to_openmetadata.py sends such a rule with its column
+(manifest_with_columns.py). A rule that was sent earlier, when every rule hung on the table, is moved to
+its column at the next run (move_rules_to_columns below); the results of before the move are not kept.
 
 run_dbt.py calls this before "test" and "build". It never fails: on any problem it prints one
 line and exits with code 0. The ingestion-bot token is read by om_tools.py and never printed.
@@ -149,6 +155,12 @@ def link_parts(case):
     fqn = parts[2].split(".")
     column = parts[4].strip('"').lower() if len(parts) > 4 and parts[3] == "columns" else None
     return fqn[-2], fqn[-1].upper(), column
+
+
+def link_column(case):
+    """The column of the entity link as OpenMetadata writes it, or None (a test case on the table)."""
+    parts = case["entityLink"].strip("<>").split("::")
+    return parts[4].strip('"') if len(parts) > 4 and parts[3] == "columns" else None
 
 
 def params_of(case):
@@ -1029,22 +1041,49 @@ def wants_disable(case):
 
 
 # --- the rule's own row in the Test Library ---------------------------------------------------
-# For a rule file R00N_x the dbt push makes the test definition "R00N_x_table" (Test Platform dbt).
+# For a rule file R00N_x the dbt push makes the test definition "R00N_x_table" (Test Platform dbt), or
+# "R00N_x" when the rule is on one column (see move_rules_to_columns below).
 OWN_ROW_NOTE = ("Business rule of this project, run by dbt. Switch it off here: dbt does not run it "
                 "from the next pipeline run on. Switch it on again: it runs again.")
 OFF_STATUS = "Aborted"
 
 
-def own_definition(rule_name):
-    return f"{rule_name}_table"
+def own_names(rule_name):
+    """The two names the rule's own row can have: on one column, on the whole table."""
+    return rule_name, f"{rule_name}_table"
 
 
-def unlock_switch(rule_name, read, token):
+def own_definition(rule_name, case=None, read=None):
+    """The name of the rule's own row: the test definition of its dbt test case. Without a test case
+    (not sent yet, or deleted in the tool): the row that is there, else the name of a table rule."""
+    current = ((case or {}).get("testDefinition") or {}).get("name")
+    if current in own_names(rule_name):
+        return current
+    for name in own_names(rule_name) if read else ():
+        if is_own_row(read(name)):
+            return name
+    return own_names(rule_name)[1]
+
+
+def is_own_row(d):
+    """A row the dbt push made (never one of the tool's own test types)."""
+    return bool(d) and "dbt" in (d.get("testPlatforms") or []) and d.get("provider") != "system"
+
+
+def is_dbt_case(case, rule_files=()):
+    """The test case of a dbt rule - it must never be read as a new rule added in the tool: its test
+    definition is its own row, or it is named like a rule file."""
+    name, definition = case["name"], (case.get("testDefinition") or {}).get("name")
+    return (definition == own_names(name)[1] or name in rule_files
+            or (definition == name and re.match(r"^R\d+_", name) is not None))
+
+
+def unlock_switch(rule_name, read, token, case=None):
     """Make the Enabled switch of the rule's own row clickable. The tool greys it out while the Test
     Platforms of a row do not contain OpenMetadata. Supported Services = Dbt keeps the row out of the
     Test Type list of Add Test Case (that list asks for the service of the table, Oracle).
     Returns True when the row was changed."""
-    d = read(own_definition(rule_name))
+    d = read(own_definition(rule_name, case, read))
     platforms = (d or {}).get("testPlatforms") or []
     if "dbt" not in platforms or "OpenMetadata" in platforms:
         return False
@@ -1059,8 +1098,9 @@ def unlock_switch(rule_name, read, token):
 def name_own_row(rule_name, path, case, read, token):
     """A readable Display Name on the rule's own row: "R001 - <the rule it was made from> (<TABLE>)",
     e.g. "R001 - Bronze - Completeness - Non-Empty Batch (BRZ_PRODUCTS)". Only while the row has no
-    display name of its own (one typed by the user is kept). Returns the new display name or None."""
-    d = read(own_definition(rule_name))
+    display name of its own (one typed by the user is kept). Returns the new display name or None.
+    A rule on one column shows the column too: (SLV_SALES_ORDERS.qty)."""
+    d = read(own_definition(rule_name, case, read))
     if not d or "dbt" not in (d.get("testPlatforms") or []) or (d.get("displayName") or d["name"]) != d["name"]:
         return None
     made_from = None
@@ -1071,7 +1111,9 @@ def name_own_row(rule_name, path, case, read, token):
     if not made_from:
         return None
     label = (read(made_from) or {}).get("displayName") or made_from
-    display = f"{rule_name.split('_', 1)[0]} - {label} ({link_parts(case)[1]})"[:250]
+    column = link_column(case)
+    where = link_parts(case)[1] + (f".{column}" if column else "")
+    display = f"{rule_name.split('_', 1)[0]} - {label} ({where})"[:250]
     # PUT with the row's own values: the ingestion-bot may not PATCH a display name (HTTP 403).
     # Read fresh: the row was changed a moment ago (its switch was unlocked) and a PUT with the old
     # values would undo that. The category goes along too, a PUT without it would remove it.
@@ -1099,12 +1141,12 @@ def made_from(path):
     return head.get("test_definition") or DEFINITION_OF_TYPE.get(head.get("rule_type", "").lower())
 
 
-def copy_dimension(rule_name, path, read, token):
+def copy_dimension(rule_name, path, read, token, case=None):
     """The category (Data Quality Dimension: Completeness, Validity, ...) of the rule it was made from
     goes on the rule's own row, so the Data Quality page of the tool counts the rule under it and not
     under "No Dimension". Only while the own row has none (one picked by the user is kept); nothing
     when the rule it was made from has none. Returns the dimension that was set or None."""
-    d = read(own_definition(rule_name))
+    d = read(own_definition(rule_name, case, read))
     if not d or "dbt" not in (d.get("testPlatforms") or []) or d.get("dataQualityDimension"):
         return None
     original = made_from(path)
@@ -1129,9 +1171,135 @@ def show_switched_off(case, why, token):
 
 def remove_own_definition(rule_name, read, token):
     """The rule is gone: its own row in the Test Library goes too (else a dead row with a switch stays)."""
-    d = read(own_definition(rule_name))
-    if d and "dbt" in (d.get("testPlatforms") or []) and d.get("provider") != "system":
-        call("DELETE", f"/dataQuality/testDefinitions/{d['id']}?hardDelete=true&recursive=true", token)
+    for name in own_names(rule_name):
+        d = read(name)
+        if is_own_row(d):
+            call("DELETE", f"/dataQuality/testDefinitions/{d['id']}?hardDelete=true&recursive=true", token)
+
+
+# --- rules on one column ------------------------------------------------------------------------
+# A rule that checks ONE column hangs on that column in OpenMetadata, not on the table: then the
+# lineage shows its result on the column. Which rules: the rule files with a "-- column:" line that
+# read one table only (with two tables OpenMetadata cannot tell which one the column belongs to).
+RELATION = re.compile(r"\{\{\s*(ref|source)\(([^)]*)\)")
+
+
+def column_rules(directory=None):
+    """{rule name: column} of the rule files that check one column of one table."""
+    found = {}
+    try:
+        paths = sorted(p for p in Path(directory or RULES_DIR).iterdir() if p.is_file() and p.suffix.lower() == ".sql")
+    except OSError:
+        return found
+    for path in paths:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        head = {}
+        for line in text.splitlines()[:15]:
+            m = re.match(r"^--\s*(rule_id|column)\s*:\s*(.*)$", line.strip(), re.I)
+            if m:
+                head.setdefault(m.group(1).lower(), m.group(2).strip())
+        column = head.get("column", "")
+        relations = {(kind, "".join(args.split())) for kind, args in RELATION.findall(text)}
+        if head.get("rule_id") and PLAIN_NAME.match(column) and len(relations) == 1:
+            found[path.stem] = column
+    return found
+
+
+def live_cases(token, fields="testDefinition"):
+    """{name: [test cases]} of this service (not the deleted ones). A rule has ONE; two with the same
+    name (one on the table, one on a column) are only there while a move was stopped half-way."""
+    cases = {}
+    for c in get_all(f"/dataQuality/testCases?limit=1000&fields={fields}", token):
+        if f"::{om.SERVICE}." in c["entityLink"]:
+            cases.setdefault(c["name"], []).append(c)
+    return cases
+
+
+def om_column(table_fqn, column, token):
+    """The column as OpenMetadata spells it, or None when this table has no such column there."""
+    table = call("GET", "/tables/name/" + urllib.parse.quote(table_fqn, safe="") + "?fields=columns", token)
+    return next((c["name"] for c in table.get("columns") or [] if c["name"].lower() == column.lower()), None)
+
+
+def move_rule_to_column(name, column, old, new, read, token):
+    """Move one rule from its table to its column. old: its test case on the table, new: its test case
+    on the column when that is there already. The new one is made first and the old one removed last,
+    so the rule is never without a test case (a rule without one would count as deleted in the tool).
+    What the user did on the old own row goes along: switched off, the display name, the category.
+    Returns the line to print, or None when the table has no such column in OpenMetadata."""
+    table_fqn = old["entityLink"].strip("<>").split("::")[2]
+    spelled = om_column(table_fqn, column, token)
+    if spelled is None:
+        return None
+    old_name, new_name = own_names(name)[1], own_names(name)[0]
+    old_row = read(old_name) if is_own_row(read(old_name)) else None
+    new_row = read(new_name)
+    if new_row is None:                      # the own row of the column rule, with what the old one had
+        body = {"name": new_name, "entityType": "COLUMN", "testPlatforms": ["dbt"]}
+        for key in ("description", "testPlatforms", "supportedServices", "dataQualityDimension",
+                    "parameterDefinition"):
+            if (old_row or {}).get(key):
+                body[key] = old_row[key]
+        if old_row and (old_row.get("displayName") or old_name) != old_name:
+            body["displayName"] = old_row["displayName"]
+        body.setdefault("description", OWN_ROW_NOTE)
+        new_row = send("POST", "/dataQuality/testDefinitions", token, body)
+    if new is None:                          # OpenMetadata refuses a new test case on a switched-off row:
+        if new_row.get("enabled") is False:  # (a move stopped half-way) on for a moment
+            send("PATCH", f"/dataQuality/testDefinitions/{new_row['id']}", token,
+                 [{"op": "replace", "path": "/enabled", "value": True}], "application/json-patch+json")
+        body = {"name": name, "entityLink": f"<#E::table::{table_fqn}::columns::{spelled}>",
+                "testDefinition": new_name}
+        for key in ("description", "displayName", "parameterValues"):
+            if old.get(key):
+                body[key] = old[key]
+        new = send("POST", "/dataQuality/testCases", token, body)
+        last = old.get("testCaseResult") or {}
+        if last.get("testCaseStatus") and last.get("timestamp"):     # its last result shows until the next one
+            keep = {k: last[k] for k in ("timestamp", "testCaseStatus", "result", "testResultValue") if last.get(k)}
+            try:
+                send("POST", "/dataQuality/testCases/testCaseResults/"
+                     + urllib.parse.quote(new["fullyQualifiedName"], safe=""), token, keep)
+            except urllib.error.HTTPError:
+                pass                         # only the last result; the next run sends a new one
+    off = (old_row or {}).get("enabled") is False or new_row.get("enabled") is False
+    if off:
+        send("PATCH", f"/dataQuality/testDefinitions/{new_row['id']}", token,
+             [{"op": "replace", "path": "/enabled", "value": False}], "application/json-patch+json")
+    problem = remove_case(old["id"], token)
+    if problem:
+        raise RuntimeError(f"its test case on the table could not be removed ({problem})")
+    if old_row:
+        call("DELETE", f"/dataQuality/testDefinitions/{old_row['id']}?hardDelete=true&recursive=true", token)
+    return (f"Rule {name} now hangs on the column {spelled} of {table_fqn.split('.')[-1]} in OpenMetadata "
+            f"(before: on the table){' - it stays switched off' if off else ''}. "
+            "The lineage shows its result on that column.")
+
+
+def move_rules_to_columns(token):
+    """Rules on one column that still hang on the table in OpenMetadata (sent before rules went to their
+    column) are moved to the column. One line per moved rule; a rule that cannot be moved stays as it is."""
+    wanted = column_rules()
+    if not wanted:
+        return
+    cases = live_cases(token, "testDefinition,testCaseResult")
+    read = definition_reader(token)
+    for name, column in wanted.items():
+        mine = [c for c in cases.get(name, []) if (c.get("testDefinition") or {}).get("name") in own_names(name)]
+        old = [c for c in mine if link_column(c) is None]
+        new = [c for c in mine if link_column(c) is not None]
+        if len(old) != 1 or len(new) > 1:
+            continue
+        try:
+            line = move_rule_to_column(name, column, old[0], new[0] if new else None, read, token)
+            if line:
+                print(line)
+        except Exception as e:               # this rule stays on the table; the next run tries again
+            print(f"Rule {name} could not be moved to its column {column} in OpenMetadata "
+                  f"({type(e).__name__}: {str(e)[:150]}) - it stays on the table.")
 
 
 def definition_reader(token):
@@ -1177,8 +1345,8 @@ def switch_rules(cases, definition_enabled, rules, directory=None, token=None):
         reasons = []
         own = head.get("test_definition") or DEFINITION_OF_TYPE.get(head.get("rule_type", "").lower())
         current = ((case or {}).get("testDefinition") or {}).get("name")
-        for definition in dict.fromkeys(d for d in (own, current, own_definition(name)) if d):
-            if definition_enabled(definition) is False and definition == own_definition(name):
+        for definition in dict.fromkeys(d for d in (own, current, *own_names(name)) if d):
+            if definition_enabled(definition) is False and definition in own_names(name):
                 reasons.append("its own row in the Test Library is switched off")
             elif definition_enabled(definition) is False:
                 reasons.append(f"its test definition {plain_text(definition)} is switched off in the Test Library")
@@ -1214,7 +1382,7 @@ def mark_seen(token):
         if case is not None and not case.get("deleted"):
             seen.setdefault(name, {"seen_at": time.strftime("%Y-%m-%d %H:%M:%S")})
             try:                             # its own switch in the Test Library can be clicked from now on
-                if unlock_switch(name, read, token):
+                if unlock_switch(name, read, token, case):
                     print(f"     Rule {name}: the switch of its own row in the Test Library can be used now.")
             except Exception as e:
                 print(f"     Rule {name}: its switch in the Test Library could not be unlocked ({type(e).__name__}).")
@@ -1225,7 +1393,7 @@ def mark_seen(token):
             except Exception as e:
                 print(f"     Rule {name}: its row in the Test Library got no display name ({type(e).__name__}).")
             try:                             # the category of the rule it was made from (Data Dimensions)
-                dimension = copy_dimension(name, files[name], read, token)
+                dimension = copy_dimension(name, files[name], read, token, case)
                 if dimension:
                     print(f"     Rule {name}: its row in the Test Library now has the dimension '{dimension}'.")
             except Exception as e:
@@ -1297,6 +1465,10 @@ def main():
     if sys.argv[1:] == ["--seen"]:           # after a push: only remember which rules are there now
         mark_seen(token)
         return
+    try:                                     # rules on one column that still hang on the table there
+        move_rules_to_columns(token)
+    except Exception as e:                   # must never stop the steps below (or dbt)
+        print(f"Rules on one column not checked: {type(e).__name__}: {e}")
     try:                                     # rules deleted in OpenMetadata: their rule files go too
         remove_deleted_rules(token)
     except Exception as e:                   # must never stop the new rules below (or dbt)
@@ -1313,6 +1485,7 @@ def main():
             print(f"Switched-off rules not checked: {type(e).__name__}: {e}")
 
     # Test cases made in OpenMetadata use its own test types; the ones from dbt use the dbt types.
+    rule_files = {p.stem for p in RULES_DIR.glob("*.sql")} if RULES_DIR.is_dir() else set()
     ui_definitions = {d["name"] for d in
                       get_all("/dataQuality/testDefinitions?limit=200&testPlatform=OpenMetadata", token)}
     ui_definitions |= KNOWN_DEFINITIONS
@@ -1320,7 +1493,7 @@ def main():
     cases = [c for c in cases if f"::{om.SERVICE}." in c["entityLink"]
              and (c.get("testDefinition") or {}).get("name") in ui_definitions
              # not the test case of a dbt rule (its own row has the platform OpenMetadata too, see unlock_switch)
-             and (c.get("testDefinition") or {}).get("name") != own_definition(c["name"])]
+             and not is_dbt_case(c, rule_files)]
 
     # Rules written earlier whose original could not be deleted then: try again, never write a second file.
     state = load_state()

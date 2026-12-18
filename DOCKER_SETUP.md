@@ -193,13 +193,24 @@ The rule keeps the category (**Data Quality Dimension**, for example `Validity`)
 So the page **Data Quality** counts it in the right box of **Data Dimensions**, not under `No Dimension`.
 The box changes at the second run after the rule was added (the tool counts again when a new result comes in).
 
+Where the result shows:
+
+* A rule on **one column** (for example `qty`) belongs to that column. The lineage shows its
+  passed / aborted / failed count on the column `qty` of the table box, and in the count of the table.
+* A rule on the whole table, on two columns, or one that reads a second table belongs to the table.
+  It shows only in the count of the table box.
+* A rule from an earlier run that still belongs to the table is moved to its column at the next run.
+  The log of the box **Rules added in OpenMetadata -> dbt** has one line per moved rule. Its results of
+  before the move are not kept. Switched off, its display name and its category stay as they were.
+
 If the SQL is missing or not allowed, the run goes on. The log of the box
 **Rules added in OpenMetadata -> dbt** says why in one line, and the test case stays in OpenMetadata.
 
 ### Switch it off / on
 
 * One rule: Test Library -> find the row with the name of the rule (for example
-  `R002_is_active_..._silver_table`, Test Platforms `dbt, OpenMetadata`) -> switch it off.
+  `R002_is_active_..._silver`, Test Platforms `dbt, OpenMetadata`) -> switch it off.
+  (The row of a rule on the whole table has `_table` at the end of its name.)
   On again = it runs again. (The switch can be used after the first run that sent the rule's result.)
 * All rules of this type: Test Library -> switch the definition off (on again = they run again).
 * Also possible for one rule: put the word `DISABLE` at the start of the description of its test case.

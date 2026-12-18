@@ -88,9 +88,16 @@ if (-not $sent) {
     Write-Host "2/3  Sending dbt models, lineage and test results"
     docker exec -u root openmetadata_ingestion rm -rf /tmp/dbt_cg | Out-Null
     docker exec openmetadata_ingestion mkdir -p /tmp/dbt_cg | Out-Null
-    foreach ($f in "manifest.json", "catalog.json") {
-        docker cp (Join-Path $target $f) "openmetadata_ingestion:/tmp/dbt_cg/$f" | Out-Null
-    }
+    # A rule on one column is sent with its column, so OpenMetadata hangs it on that column: a COPY
+    # of manifest.json with the column names (dbt's own file is not changed). No copy = the file as it is.
+    $manifest = Join-Path $target "manifest.json"
+    $withColumns = Join-Path $target "manifest_openmetadata.json"
+    if (Test-Path $withColumns) { Remove-Item $withColumns -Force }
+    & $python (Join-Path $here "manifest_with_columns.py") $withColumns
+    if (Test-Path $withColumns) { $manifest = $withColumns }
+    docker cp $manifest "openmetadata_ingestion:/tmp/dbt_cg/manifest.json" | Out-Null
+    docker cp (Join-Path $target "catalog.json") "openmetadata_ingestion:/tmp/dbt_cg/catalog.json" | Out-Null
+    if (Test-Path $withColumns) { Remove-Item $withColumns -Force }
     docker cp $resultsFile "openmetadata_ingestion:/tmp/dbt_cg/run_results.json" | Out-Null
     & (Join-Path $here "run_ingestion.ps1") dbt_metadata.yml
     $code = $LASTEXITCODE

@@ -136,8 +136,23 @@ def main(args):
         say("2/3  Sending dbt models, lineage and test results")
         run("docker", "exec", "-u", "root", CONTAINER, "rm", "-rf", "/tmp/dbt_cg", quiet=True)
         run("docker", "exec", CONTAINER, "mkdir", "-p", "/tmp/dbt_cg", quiet=True)
-        for f in ("manifest.json", "catalog.json"):
-            run("docker", "cp", str(TARGET / f), f"{CONTAINER}:/tmp/dbt_cg/{f}", quiet=True)
+        # A rule on one column is sent with its column, so OpenMetadata hangs it on that column: a COPY
+        # of manifest.json with the column names (dbt's own file is not changed). No copy = the file as it is.
+        manifest = TARGET / "manifest.json"
+        with_columns = TARGET / "manifest_openmetadata.json"
+        try:
+            with_columns.unlink(missing_ok=True)
+            py(HERE / "manifest_with_columns.py", str(with_columns))
+            if with_columns.exists():
+                manifest = with_columns
+        except OSError as e:
+            say(f"     Rules on one column are sent on their table this time: {e}")
+        run("docker", "cp", str(manifest), f"{CONTAINER}:/tmp/dbt_cg/manifest.json", quiet=True)
+        run("docker", "cp", str(TARGET / "catalog.json"), f"{CONTAINER}:/tmp/dbt_cg/catalog.json", quiet=True)
+        try:
+            with_columns.unlink(missing_ok=True)
+        except OSError:
+            pass
         run("docker", "cp", str(results_file), f"{CONTAINER}:/tmp/dbt_cg/run_results.json", quiet=True)
         code = py(HERE / "run_ingestion.py", "dbt_metadata.yml")
         run("docker", "exec", "-u", "root", CONTAINER, "rm", "-rf", "/tmp/dbt_cg", quiet=True)
