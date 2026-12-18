@@ -1159,6 +1159,65 @@ def copy_dimension(rule_name, path, read, token, case=None):
     return dimension
 
 
+# The Data Quality page (Data Dimensions) does not read the category from the own row: it counts what
+# its search index says, and the index reads a test case again only when the test case really changes
+# (or gets a new result). So a category put on the own row later is not counted until then.
+NO_DIMENSION = "NoDimension"                 # the tool's name for "counted under No Dimension"
+INDEX_WAIT = 3                               # seconds the search index may be behind
+
+
+def counted_under(dimension, token):
+    """The ids of the test cases the tool counts under this dimension (what the Data Quality page shows)."""
+    ids, offset, step = set(), 0, 500
+    while True:
+        page = call("GET", f"/dataQuality/testCases/search/list?limit={step}&offset={offset}"
+                           f"&dataQualityDimension={urllib.parse.quote(dimension)}", token)
+        rows = page.get("data") or []
+        ids |= {c["id"] for c in rows}
+        offset += step
+        if len(rows) < step:
+            return ids
+
+
+def counted_wrong(cases, read, token):
+    """The test cases (rule name -> test case) the tool counts under another dimension than the one of
+    their own row. An own row without a dimension belongs under "No Dimension"."""
+    wanted = {}
+    for name, case in cases.items():
+        row = read(own_definition(name, case, read))
+        if is_own_row(row):
+            wanted.setdefault(row.get("dataQualityDimension") or NO_DIMENSION, {})[name] = case
+    wrong = {}
+    for dimension, mine in wanted.items():
+        there = counted_under(dimension, token)
+        wrong.update({name: case for name, case in mine.items() if case["id"] not in there})
+    return wrong
+
+
+def read_into_index_again(case, token):
+    """Make the tool read one test case into its search index again. It has no call for that, and a
+    change that changes nothing is ignored. So one switch a dbt rule does not use ("Compute Passed /
+    Failed Row Count") is flipped and set back at once: the test case ends exactly as it was (only its
+    version number goes up)."""
+    path = f"/dataQuality/testCases/{case['id']}"
+    flag = bool(call("GET", path, token).get("computePassedFailedRowCount"))
+    for value in (not flag, flag):
+        send("PATCH", path, token, [{"op": "add", "path": "/computePassedFailedRowCount", "value": value}],
+             "application/json-patch+json")
+
+
+def count_by_dimension(cases, token):
+    """Every rule is counted under the category of its own row on the Data Quality page. Only the test
+    cases that are counted wrong are touched, so a normal run does nothing here. Returns their names."""
+    wrong = counted_wrong(cases, definition_reader(token), token)
+    if wrong:                                # the index may only be a moment behind: look once more
+        time.sleep(INDEX_WAIT)
+        wrong = counted_wrong({name: cases[name] for name in wrong}, definition_reader(token), token)
+    for case in wrong.values():
+        read_into_index_again(case, token)
+    return sorted(wrong)
+
+
 def show_switched_off(case, why, token):
     """The visible sign in the tool: the test case of a switched-off rule gets the result Aborted with the
     reason (once: not again while its last result is Aborted). The next dbt result replaces it."""
@@ -1377,9 +1436,11 @@ def mark_seen(token):
     cases = dbt_cases_by_name(token)
     seen, _ = load_seen()
     read = definition_reader(token)
+    there = {}
     for name in files:
         case = cases.get(name)
         if case is not None and not case.get("deleted"):
+            there[name] = case
             seen.setdefault(name, {"seen_at": time.strftime("%Y-%m-%d %H:%M:%S")})
             try:                             # its own switch in the Test Library can be clicked from now on
                 if unlock_switch(name, read, token, case):
@@ -1399,6 +1460,13 @@ def mark_seen(token):
             except Exception as e:
                 print(f"     Rule {name}: its row in the Test Library got no dimension ({type(e).__name__}).")
     save_seen({name: seen[name] for name in seen if name in files})
+    try:                                     # the Data Quality page counts each rule under its category
+        fixed = count_by_dimension(there, token)
+        if fixed:
+            print(f"     {len(fixed)} rule(s) are now counted under their category on the Data Quality page "
+                  f"(Data Dimensions): {', '.join(n.split('_', 1)[0] for n in fixed)}.")
+    except Exception as e:
+        print(f"     Data Dimensions of the Data Quality page not checked ({type(e).__name__}).")
 
 
 def remove_deleted_rules(token):

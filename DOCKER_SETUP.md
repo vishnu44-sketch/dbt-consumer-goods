@@ -191,7 +191,8 @@ Rules for the SQL:
 
 The rule keeps the category (**Data Quality Dimension**, for example `Validity`) of its Test Type.
 So the page **Data Quality** counts it in the right box of **Data Dimensions**, not under `No Dimension`.
-The box changes at the second run after the rule was added (the tool counts again when a new result comes in).
+The box is right after the run that sent the rule's result: the box **Send test results to OpenMetadata**
+checks the counts at every run and corrects a rule that is counted wrong (one line in its log).
 
 Where the result shows:
 
